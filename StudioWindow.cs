@@ -115,6 +115,11 @@ public class StudioWindow : Window
 
 	private readonly Button _pathRemove = new Button { Content = "Remove", Margin = new Thickness(0.0, 6.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Left };
 
+	// Sugerir arte solo donde pasa la cámara
+	private readonly CheckBox _alongPath = new CheckBox { Content = "Only suggest where the camera sees", Margin = new Thickness(0.0, 12.0, 0.0, 0.0) };
+
+	private readonly TextBlock _alongNote = new TextBlock { FontSize = 12.0, Foreground = Theme.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24.0, 2.0, 0.0, 0.0) };
+
 	private WallTool _tool;
 
 	private readonly CheckBox _accentOnTv = new CheckBox { Content = "Accent wall behind the TV in meeting rooms" };
@@ -312,7 +317,9 @@ public class StudioWindow : Window
 				_path = null;
 			}
 		}
+		_alongPath.IsChecked = settings.SuggestAlongPath;
 		ShowPathInfo();
+		SendCamera();
 		GoTo((Stage)Math.Max(0, Math.Min((int)Stage.Logo, settings.Stage)));
 
 		foreach (PlanLevel level in host.Levels)
@@ -716,6 +723,10 @@ public class StudioWindow : Window
 		_suggestButton.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
 		_suggestButton.ToolTip = "Add suggestions on walls that don't have artwork yet";
 		p.Children.Add(_suggestButton);
+		_alongPath.Checked += (s, e) => CameraChanged();
+		_alongPath.Unchecked += (s, e) => CameraChanged();
+		p.Children.Add(_alongPath);
+		p.Children.Add(_alongNote);
 		ShowClient();
 		p.Children.Add(SectionTitle("Where artwork can go"));
 		p.Children.Add(_drywallOnly);
@@ -832,6 +843,32 @@ public class StudioWindow : Window
 		}
 		ShowPathInfo();
 		ShowPath();
+		CameraChanged();
+	}
+
+	// Le pasa el recorrido al host; si cambió lo que la cámara ve, se rehacen las sugerencias
+	private void SendCamera()
+	{
+		PlanLevel on = PathLevel();
+		if (_path == null || on == null)
+		{
+			_host.SetCamera(null, null, 0L, onlySeen: false);
+		}
+		else
+		{
+			_host.SetCamera(_path.PlanPoints(), _path.Keys.Select(CameraPath.PlanLook).ToList(), on.Id, _alongPath.IsChecked == true);
+		}
+		_alongPath.Visibility = (_path == null) ? Visibility.Collapsed : Visibility.Visible;
+		_alongNote.Text = (_path == null) ? "Load the camera path in step 1 to suggest artwork only where the video goes." : ("Walls up to 12 m from the path that the camera faces, with nothing in between" + ((on != null) ? " (on " + on.Name + ")" : "") + ". Walls you click always count.");
+	}
+
+	private void CameraChanged()
+	{
+		SendCamera();
+		if (_state != null)
+		{
+			Run(() => _host.Resuggest());
+		}
 	}
 
 	private void ShowPathInfo()
@@ -1723,6 +1760,7 @@ public class StudioWindow : Window
 		_settings.RoomZones = AllRooms.Where((PlanRoom r) => r.Zone.HasValue).ToDictionary((PlanRoom r) => r.Id, (PlanRoom r) => r.Zone.Value);
 		_settings.CameraPath = _path?.File;
 		_settings.ShowPath = _showPath.IsChecked == true;
+		_settings.SuggestAlongPath = _alongPath.IsChecked == true;
 		_settings.Stage = (int)_stage;
 		// El plan solo se guarda si llegó a armarse (si la planificación falló, queda el anterior)
 		if (_state != null)

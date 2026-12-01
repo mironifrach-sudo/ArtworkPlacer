@@ -519,7 +519,8 @@ internal class RevitStudioHost : IStudioHost
 				Walls = onLevel.Select((Wall w) => new PlanWall
 				{
 					Path = ((LocationCurve)w.Location).Curve.Tessellate().Select((XYZ p) => new Point(p.X, p.Y)).ToArray(),
-					Thickness = w.Width
+					Thickness = w.Width,
+					Glass = w.WallType.Kind == WallKind.Curtain || IsGlassName(w.WallType.Name)
 				}).Concat(seps.Select((Line l) => new PlanWall
 				{
 					Path = new[] { new Point(l.GetEndPoint(0).X, l.GetEndPoint(0).Y), new Point(l.GetEndPoint(1).X, l.GetEndPoint(1).Y) },
@@ -2170,6 +2171,195 @@ internal class RevitStudioHost : IStudioHost
 		return State(null);
 	}
 
+	// ---- Lo que ve la cámara ----
+
+	private List<Point> _camPoints;
+
+	private List<Vector> _camLooks;
+
+	private long _camLevel;
+
+	private bool _camOnly;
+
+	// Por cara: si la cámara la ve (se calcula una vez por recorrido)
+	private readonly Dictionary<int, bool> _seen = new Dictionary<int, bool>();
+
+	private List<Tuple<Point, Point>> _camWalls;
+
+	private List<PlanDoor> _camDoors;
+
+	// Hasta dónde se ve un cuadro con claridad, y el campo de visión (a cada lado de hacia dónde mira)
+	private static readonly double CamReach = UnitUtils.ConvertToInternalUnits(12.0, UnitTypeId.Meters);
+
+	private static readonly double CamCosHalfFov = Math.Cos(Math.PI * 60.0 / 180.0);
+
+	private bool CameraFilters => _camOnly && _camPoints != null && _camPoints.Count > 0;
+
+	public void SetCamera(List<Point> points, List<Vector> looks, long levelId, bool onlySeen)
+	{
+		_seen.Clear();
+		_camWalls = null;
+		_camOnly = onlySeen;
+		_camLevel = levelId;
+		_camPoints = null;
+		_camLooks = null;
+		if (points == null || points.Count < 2 || looks == null || looks.Count != points.Count)
+		{
+			return;
+		}
+		// Un punto cada metro, mirando entre lo que mira en un keyframe y el siguiente
+		double step = UnitUtils.ConvertToInternalUnits(1.0, UnitTypeId.Meters);
+		_camPoints = new List<Point>();
+		_camLooks = new List<Vector>();
+		for (int i = 0; i + 1 < points.Count; i++)
+		{
+			Vector seg = points[i + 1] - points[i];
+			int n = Math.Max(1, (int)Math.Ceiling(seg.Length / step));
+			for (int k = 0; k < n; k++)
+			{
+				double t = (double)k / n;
+				_camPoints.Add(points[i] + seg * t);
+				Vector look = looks[i] * (1.0 - t) + looks[i + 1] * t;
+				if (look.Length > 1E-06)
+				{
+					look.Normalize();
+				}
+				_camLooks.Add(look);
+			}
+		}
+		_camPoints.Add(points[points.Count - 1]);
+		_camLooks.Add(looks[looks.Count - 1]);
+	}
+
+	// La cámara ve la cara si, desde algún punto del recorrido, está cerca, de frente, dentro del campo de
+	// visión y sin un muro en medio (las puertas y los muros de vidrio dejan ver). Sin recorrido: todas sirven
+	private bool SeenByCamera(FaceState f)
+	{
+		if (!CameraFilters)
+		{
+			return true;
+		}
+		if (f.LevelId != _camLevel)
+		{
+			return false;
+		}
+		if (_seen.TryGetValue(f.Key, out bool seen))
+		{
+			return seen;
+		}
+		if (_camWalls == null)
+		{
+			PlanLevel level = Levels.FirstOrDefault((PlanLevel l) => l.Id == _camLevel);
+			_camWalls = new List<Tuple<Point, Point>>();
+			_camDoors = level?.Doors ?? new List<PlanDoor>();
+			foreach (PlanWall w in (level?.Walls ?? new List<PlanWall>()).Where((PlanWall w) => !w.Separator && !w.Glass))
+			{
+				for (int i = 0; i + 1 < w.Path.Length; i++)
+				{
+					_camWalls.Add(Tuple.Create(w.Path[i], w.Path[i + 1]));
+				}
+			}
+		}
+		Point a = new Point(f.Face.A.X, f.Face.A.Y);
+		Point b = new Point(f.Face.B.X, f.Face.B.Y);
+		Vector n = new Vector(f.Face.Normal.X, f.Face.Normal.Y);
+		if (n.Length < 1E-06)
+		{
+			return _seen[f.Key] = true;
+		}
+		n.Normalize();
+		seen = false;
+		foreach (double t in new[] { 0.5, 0.2, 0.8 })
+		{
+			Point q = a + (b - a) * t + n * 0.3;
+			for (int i = 0; i < _camPoints.Count && !seen; i++)
+			{
+				Vector d = q - _camPoints[i];
+				double dist = d.Length;
+				if (dist > CamReach || dist < 1E-06)
+				{
+					continue;
+				}
+				// De frente: la cara mira hacia la cámara (no de canto)
+				if (Vector.Multiply(n, -d) < 0.2 * dist)
+				{
+					continue;
+				}
+				Vector look = _camLooks[i];
+				if (look.Length > 1E-06 && Vector.Multiply(look, d) < CamCosHalfFov * dist)
+				{
+					continue;
+				}
+				seen = !Blocked(_camPoints[i], q);
+			}
+			if (seen)
+			{
+				break;
+			}
+		}
+		return _seen[f.Key] = seen;
+	}
+
+	private bool Blocked(Point p, Point q)
+	{
+		foreach (Tuple<Point, Point> w in _camWalls)
+		{
+			if (Crossing(p, q, w.Item1, w.Item2, out Point x) && !InDoor(x))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private bool InDoor(Point x)
+	{
+		foreach (PlanDoor d in _camDoors)
+		{
+			Vector along = d.Along;
+			if (along.Length < 1E-06)
+			{
+				continue;
+			}
+			along.Normalize();
+			Vector off = x - d.Center;
+			double u = Vector.Multiply(off, along);
+			double v = Math.Abs(off.X * along.Y - off.Y * along.X);
+			if (Math.Abs(u) <= d.Width / 2.0 && v <= Math.Max(d.Thickness, 0.5) + 0.5)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static bool Crossing(Point p1, Point p2, Point p3, Point p4, out Point x)
+	{
+		x = default(Point);
+		Vector r = p2 - p1;
+		Vector s = p4 - p3;
+		double den = r.X * s.Y - r.Y * s.X;
+		if (Math.Abs(den) < 1E-09)
+		{
+			return false;
+		}
+		Vector qp = p3 - p1;
+		double t = (qp.X * s.Y - qp.Y * s.X) / den;
+		double u = (qp.X * r.Y - qp.Y * r.X) / den;
+		if (t <= 1E-06 || t >= 1.0 - 1E-06 || u < 0.0 || u > 1.0)
+		{
+			return false;
+		}
+		x = p1 + r * t;
+		return true;
+	}
+
+	private static bool IsGlassName(string name)
+	{
+		string n = (name ?? "").ToLowerInvariant();
+		return n.Contains("glass") || n.Contains("glazed") || n.Contains("glazing") || n.Contains("curtain") || n.Contains("זכוכית");
+	}
+
 	// La TV del room al muro clicado. Si ese muro tenía arte, se le saca para que entre la TV
 	public PreviewResult MoveTvTo(int faceKey)
 	{
@@ -2346,14 +2536,15 @@ internal class RevitStudioHost : IStudioHost
 			failed.Select((FaceState f) => f.Face.Wall).GroupBy((Wall w) => w.Id).Select((IGrouping<ElementId, Wall> g) => g.First()).ToList().ForEach(ReplanWall);
 		});
 		int count = picks.Count((FaceState f) => f.Suggested);
-		return State((count == 0) ? "No more walls to suggest." : $"Suggested artwork on {count} wall(s). Click a blue wall to take it off.");
+		string along = CameraFilters ? " the camera sees" : "";
+		return State((count == 0) ? ("No more walls" + along + " to suggest.") : $"Suggested artwork on {count} wall(s){along}. Click a blue wall to take it off.");
 	}
 
 	private List<FaceState> SuggestedFaces()
 	{
 		List<FaceState> picks = new List<FaceState>();
 		foreach (IGrouping<long, FaceState> room in from f in _faces
-			where f.RoomId != 0 && Allowed(f) && !IsTv(f.RoomId) && !IsLogo(f)
+			where f.RoomId != 0 && Allowed(f) && SeenByCamera(f) && !IsTv(f.RoomId) && !IsLogo(f)
 			group f by f.RoomId)
 		{
 			string name = NameOf(room.Key);
@@ -2369,7 +2560,7 @@ internal class RevitStudioHost : IStudioHost
 		}
 		double freeMin = UnitUtils.ConvertToInternalUnits(3.0, UnitTypeId.Meters) / AmountFactor;
 		double coreMin = UnitUtils.ConvertToInternalUnits(1.5, UnitTypeId.Meters);
-		picks.AddRange(_faces.Where((FaceState f) => f.RoomId == 0 && !f.On && !f.Unroomed && !IsLogo(f) && Allowed(f) && f.Face.U1 - f.Face.U0 >= (f.CoreFront ? coreMin : freeMin)));
+		picks.AddRange(_faces.Where((FaceState f) => f.RoomId == 0 && !f.On && !f.Unroomed && !IsLogo(f) && Allowed(f) && SeenByCamera(f) && f.Face.U1 - f.Face.U0 >= (f.CoreFront ? coreMin : freeMin)));
 		return picks;
 	}
 
@@ -2381,7 +2572,7 @@ internal class RevitStudioHost : IStudioHost
 		double m15 = UnitUtils.ConvertToInternalUnits(1.5, UnitTypeId.Meters);
 		double m3 = UnitUtils.ConvertToInternalUnits(3.0, UnitTypeId.Meters);
 		foreach (IGrouping<long, FaceState> room in from f in _faces
-			where f.RoomId != 0 && Allowed(f) && !f.TvWall && !IsLogo(f)
+			where f.RoomId != 0 && Allowed(f) && SeenByCamera(f) && !f.TvWall && !IsLogo(f)
 			group f by f.RoomId)
 		{
 			if (room.Any((FaceState f) => f.On) || WallRules.IsService(NameOf(room.Key)))
@@ -2407,7 +2598,7 @@ internal class RevitStudioHost : IStudioHost
 				break;
 			}
 		}
-		picks.AddRange(_faces.Where((FaceState f) => f.RoomId == 0 && !f.On && !f.Unroomed && !IsLogo(f) && Allowed(f) && f.Face.U1 - f.Face.U0 >= (f.CoreFront ? m15 : m3) / AmountFactor));
+		picks.AddRange(_faces.Where((FaceState f) => f.RoomId == 0 && !f.On && !f.Unroomed && !IsLogo(f) && Allowed(f) && SeenByCamera(f) && f.Face.U1 - f.Face.U0 >= (f.CoreFront ? m15 : m3) / AmountFactor));
 		return picks;
 	}
 

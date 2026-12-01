@@ -11,7 +11,7 @@ Two buttons: **Room Studio**, which does all the room dressing, and **Align Heig
 The steps bar under the title runs left to right; each step shows only its own options, and a click on a wall does what that step is about (the chip at the top left of the plan says what).
 
 1. **Path & rooms**: load the Enscape camera path (.xml). It's drawn on the plan in purple, from Start to End, with a mark for where the camera looks at each keyframe, so you only detail what the video shows. It's saved with the project. Below it: where the rooms come from (Revit or the Qbiq design JSON). Creating a path here comes with the new path tool.
-2. **Artwork**: client or collection, types, amount, Suggest artwork; where artwork can go; the team's heights and spacing.
+2. **Artwork**: client or collection, types, amount, Suggest artwork; where artwork can go; the team's heights and spacing. With a camera path loaded, **Only suggest where the camera sees** (on by default) keeps suggestions to walls up to 12 m from the path that the camera faces (within 60° of where it looks), with no wall in between; doors and glass walls let it see through. Walls you click yourself always count.
 3. **TVs**: TV types; click a TV for the next wall, or click a wall in the room to put the TV there. Size from the room depth.
 4. **Accent walls**: behind the TV automatically, or click walls; paint or wall type.
 5. **Plants**: coming next.

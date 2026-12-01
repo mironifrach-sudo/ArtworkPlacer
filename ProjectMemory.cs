@@ -53,6 +53,8 @@ public class ProjectMemory
 
 	public bool ShowPath = true;
 
+	public bool SuggestAlongPath = true;
+
 	// Keys present in the stored JSON: only those overwrite the team defaults when loading
 	private readonly HashSet<string> _present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -79,7 +81,8 @@ public class ProjectMemory
 			TvChecked = new HashSet<long>(s.TvChecked),
 			Plan = s.Plan,
 			CameraPath = s.CameraPath,
-			ShowPath = s.ShowPath
+			ShowPath = s.ShowPath,
+			SuggestAlongPath = s.SuggestAlongPath
 		};
 	}
 
@@ -105,6 +108,7 @@ public class ProjectMemory
 		if (Has("plan") && Plan != null) s.Plan = Plan;
 		if (Has("cameraPath")) s.CameraPath = CameraPath;
 		if (Has("showPath")) s.ShowPath = ShowPath;
+		if (Has("suggestAlongPath")) s.SuggestAlongPath = SuggestAlongPath;
 	}
 
 	private bool Has(string key)
@@ -137,7 +141,8 @@ public class ProjectMemory
 			["tvChecked"] = TvChecked.OrderBy((long id) => id).ToArray(),
 			["plan"] = (Plan == null) ? null : PlanToJson(Plan),
 			["cameraPath"] = CameraPath,
-			["showPath"] = ShowPath
+			["showPath"] = ShowPath,
+			["suggestAlongPath"] = SuggestAlongPath
 		};
 		return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(d);
 	}
@@ -192,6 +197,7 @@ public class ProjectMemory
 			m.Plan = (Get(d, "plan") is Dictionary<string, object> plan) ? PlanFromJson(plan) : null;
 			m.CameraPath = Str(d, "cameraPath");
 			m.ShowPath = !(Get(d, "showPath") is bool show) || show;
+			m.SuggestAlongPath = !(Get(d, "suggestAlongPath") is bool along) || along;
 			return m;
 		}
 		catch

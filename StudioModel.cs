@@ -44,6 +44,9 @@ public class PlanWall
 	public double Thickness;
 
 	public bool Separator;
+
+	// Muro cortina o de vidrio: la cámara ve a través
+	public bool Glass;
 }
 
 public class PlanDoor
@@ -288,6 +291,10 @@ public interface IStudioHost
 	// La TV del room al muro clicado (si cabe ahí)
 	PreviewResult MoveTvTo(int faceKey);
 
+	// El recorrido de la cámara (puntos del plano y hacia dónde mira, en un nivel). Con onlySeen, las
+	// sugerencias de arte van solo a muros que la cámara ve. null = sin recorrido
+	void SetCamera(List<Point> points, List<Vector> looks, long levelId, bool onlySeen);
+
 	PreviewResult Suggest();
 
 	PreviewResult SetRoomCollection(long roomId, string collection);
@@ -405,6 +412,9 @@ public class StudioSettings
 	public string CameraPath;
 
 	public bool ShowPath = true;
+
+	// Sugerir arte solo donde la cámara ve (si hay recorrido)
+	public bool SuggestAlongPath = true;
 
 	// El paso en que quedó Room Studio (solo en la sesión)
 	public int Stage;
