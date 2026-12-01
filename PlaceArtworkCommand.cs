@@ -283,9 +283,14 @@ public class PlaceArtworkCommand : IExternalCommand
 			select i).ToList();
 	}
 
+	// Una colección por cada sección del template con "artwork" en el nombre: lo que se ve en ella, más lo que
+	// queda dentro de su recorte aunque esté un poco detrás del plano lejano. Las piezas que no van en un muro
+	// (familias que no son basadas en cara ni alojadas en muro) se anotan para decir por qué no aparecen.
 	internal static List<ArtCollection> CollectCollections(Document doc, List<TypeItem> types)
 	{
 		HashSet<long> placeable = new HashSet<long>(types.Select((TypeItem t) => t.Id));
+		HashSet<long> skip = new HashSet<long> { (long)BuiltInCategory.OST_Doors, (long)BuiltInCategory.OST_Windows, (long)BuiltInCategory.OST_Walls };
+		List<FamilyInstance> everything = null;
 		List<ArtCollection> list = new List<ArtCollection>();
 		foreach (ViewSection view in from ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection))
 			where !v.IsTemplate && LooksLikeArtwork(v.Name)
@@ -293,7 +298,32 @@ public class PlaceArtworkCommand : IExternalCommand
 			select v)
 		{
 			XYZ right = view.RightDirection;
-			List<long> list2 = (from FamilyInstance fi in new FilteredElementCollector(doc, view.Id).OfClass(typeof(FamilyInstance))
+			Dictionary<long, FamilyInstance> found = new Dictionary<long, FamilyInstance>();
+			foreach (FamilyInstance fi in new FilteredElementCollector(doc, view.Id).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+			{
+				found[fi.Id.Value] = fi;
+			}
+			if (view.CropBoxActive)
+			{
+				everything = everything ?? new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().ToList();
+				BoundingBoxXYZ crop = view.CropBox;
+				Transform toView = crop.Transform.Inverse;
+				foreach (FamilyInstance fi in everything)
+				{
+					BoundingBoxXYZ bb = fi.get_BoundingBox(null);
+					if (bb == null || found.ContainsKey(fi.Id.Value))
+					{
+						continue;
+					}
+					XYZ c = toView.OfPoint((bb.Min + bb.Max) / 2.0);
+					if (c.X >= crop.Min.X && c.X <= crop.Max.X && c.Y >= crop.Min.Y && c.Y <= crop.Max.Y && c.Z >= crop.Min.Z - 3.0 && c.Z <= crop.Max.Z + 3.0)
+					{
+						found[fi.Id.Value] = fi;
+					}
+				}
+			}
+			List<FamilyInstance> pieces = found.Values.Where((FamilyInstance fi) => fi.Symbol != null && fi.Category != null && !skip.Contains(fi.Category.Id.Value)).ToList();
+			List<long> ids = (from fi in pieces
 				where placeable.Contains(fi.Symbol.Id.Value)
 				select new
 				{
@@ -302,12 +332,15 @@ public class PlaceArtworkCommand : IExternalCommand
 				} into x
 				orderby x.X
 				select x.Id.Value).Distinct().ToList();
-			if (list2.Count > 0)
+			List<string> unplaceable = pieces.Where((FamilyInstance fi) => !placeable.Contains(fi.Symbol.Id.Value) && KindOf(fi.Symbol) == null && fi.Category.Id.Value != (long)BuiltInCategory.OST_GenericAnnotation)
+				.Select((FamilyInstance fi) => fi.Symbol.FamilyName + " : " + fi.Symbol.Name).Distinct().OrderBy((string n) => n).ToList();
+			if (ids.Count > 0 || unplaceable.Count > 0)
 			{
 				list.Add(new ArtCollection
 				{
 					Name = view.Name,
-					Ids = list2
+					Ids = ids,
+					Unplaceable = unplaceable
 				});
 			}
 		}

@@ -78,10 +78,10 @@ public class StudioWindow : Window
 	private static readonly string[] StageHelp =
 	{
 		"Load the camera path to see where the video goes, so you only detail what the camera sees. Then check where the rooms come from.",
-		"Suggestions are already on the plan. Click a dashed wall to add artwork, a blue wall to take it off, and drag a piece to move it.",
+		"Pick a section from the template and the pieces you want; they're shared out at random. Click a dashed wall to add artwork, a blue wall to take it off, and drag a piece to move it.",
 		"Meeting rooms get a TV on the wall at the end of the table, sized to the room. Click a TV to try the next wall, or click a wall in the room to put it there.",
 		"Click walls to add or take off an accent wall. The wall behind each TV can get one automatically.",
-		"Coming next: plants in meeting rooms, open spaces, lounges, reception and corridors.",
+		"Suggest plants puts them in the corners of meeting rooms, open spaces, lounges, reception, kitchens and corridors, away from doors and furniture. Click inside a room to add one, click a plant to leave it out.",
 		"Click walls to add or take off the client's logo. The wall facing the main entrance is picked for you when the design JSON has it."
 	};
 
@@ -115,6 +115,15 @@ public class StudioWindow : Window
 
 	private readonly Button _pathRemove = new Button { Content = "Remove", Margin = new Thickness(0.0, 6.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Left };
 
+	// Galería de la sección elegida: todas sus piezas, marcadas o no
+	private readonly WrapPanel _gallery = new WrapPanel();
+
+	private readonly TextBlock _galleryNote = new TextBlock { FontSize = 12.0, Foreground = Theme.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0.0, 6.0, 0.0, 0.0) };
+
+	private readonly StackPanel _plantList = new StackPanel();
+
+	private readonly CheckBox _plantsInOffices = new CheckBox { Content = "Allow plants in closed offices", Margin = new Thickness(0.0, 12.0, 0.0, 0.0) };
+
 	// Sugerir arte solo donde pasa la cámara
 	private readonly CheckBox _alongPath = new CheckBox { Content = "Only suggest where the camera sees", Margin = new Thickness(0.0, 12.0, 0.0, 0.0) };
 
@@ -143,7 +152,7 @@ public class StudioWindow : Window
 
 	private readonly ComboBox _collectionBox = new ComboBox();
 
-	private const string TickedTypes = "Ticked types below";
+	private const string TickedTypes = "All artwork in the model";
 
 	private const string NoClient = "No client: use the collection below";
 
@@ -246,6 +255,11 @@ public class StudioWindow : Window
 		{
 			t.IsChecked = (settings.ArtChecked.Count > 0) ? settings.ArtChecked.Contains(t.Id) : t.IsChecked;
 		}
+		foreach (TypeItem t in host.PlantTypes)
+		{
+			t.IsChecked = (settings.PlantChecked.Count > 0) ? settings.PlantChecked.Contains(t.Id) : t.IsChecked;
+		}
+		_plantsInOffices.IsChecked = settings.PlantsInOffices;
 		_collectionBox.Items.Add(TickedTypes);
 		host.Collections.ForEach((ArtCollection c) => _collectionBox.Items.Add(c.Name));
 		int startCollection = host.Collections.FindIndex((ArtCollection c) => c.Name == settings.Collection);
@@ -340,6 +354,9 @@ public class StudioWindow : Window
 		_plan.MarkerMoved += (m, center) => Run(() => _host.MovePiece(m.Key, center));
 		_plan.AddClicked += (face) => Run(() => _host.AddPiece(face.Key));
 		_plan.FaceClicked += OnFace;
+		_plan.PointClicked += (level, at) => Run(() => _host.AddPlant(level, at));
+		_plantsInOffices.Checked += (s, e) => Later();
+		_plantsInOffices.Unchecked += (s, e) => Later();
 		_suggestButton.Click += (s, e) => Run(() => _host.Suggest());
 		_saveButton.Click += (s, e) => SaveNow();
 		_startOverButton.Click += (s, e) => StartOver();
@@ -348,9 +365,9 @@ public class StudioWindow : Window
 			if (_collectionBox.SelectedIndex > 0)
 			{
 				TickCollection(_host.Collections[_collectionBox.SelectedIndex - 1]);
-				RefreshTypes();
 				Later();
 			}
+			RefreshTypes();
 		};
 		_placeButton.Click += (s, e) => Accept();
 		_replan = new DispatcherTimer(TimeSpan.FromMilliseconds(600.0), DispatcherPriority.Background, (s, e) => Replan(), Dispatcher);
@@ -586,7 +603,7 @@ public class StudioWindow : Window
 			Stage st = stage;
 			StackPanel label = new StackPanel { Orientation = Orientation.Horizontal };
 			label.Children.Add(new TextBlock { Text = ((int)stage + 1).ToString(), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0.0, 0.0, 8.0, 0.0) });
-			label.Children.Add(new TextBlock { Text = StageTitles[(int)stage] + ((stage == Stage.Plants) ? " (soon)" : "") });
+			label.Children.Add(new TextBlock { Text = StageTitles[(int)stage] });
 			Button b = new Button { Content = label, Padding = new Thickness(14.0, 7.0, 14.0, 7.0), Margin = new Thickness(0.0, 0.0, 6.0, 0.0), BorderThickness = new Thickness(1.0) };
 			b.Click += (s, e) => GoTo(st);
 			_stepButtons[stage] = b;
@@ -611,13 +628,14 @@ public class StudioWindow : Window
 			bool on = kv.Key == stage;
 			kv.Value.Background = on ? Theme.AccentSoft : Theme.Panel;
 			kv.Value.BorderBrush = on ? Theme.Accent : Theme.LineStrong;
-			kv.Value.Foreground = on ? Theme.AccentStrong : ((kv.Key == Stage.Plants) ? Theme.Muted : Theme.Ink);
+			kv.Value.Foreground = on ? Theme.AccentStrong : Theme.Ink;
 		}
 		_stageTitle.Text = $"{(int)stage + 1}. {StageTitles[(int)stage]}";
 		_stageHelp.Text = StageHelp[(int)stage];
 		_stageHost.Content = _stagePanels[stage];
 		_backButton.Visibility = (stage == Stage.Setup) ? Visibility.Hidden : Visibility.Visible;
 		_nextButton.Content = (stage == Stage.Logo) ? "Done: Place in model" : $"Next: {StageTitles[(int)stage + 1]}";
+		_plan.PlacingPoints = stage == Stage.Plants;
 		SetTool((stage == Stage.Artwork) ? WallTool.Artwork : ((stage == Stage.Tv) ? WallTool.Tv : ((stage == Stage.Accent) ? WallTool.Accent : ((stage == Stage.Logo) ? WallTool.Logo : WallTool.None))));
 		if (_state != null)
 		{
@@ -701,12 +719,36 @@ public class StudioWindow : Window
 		}
 		if (_host.Collections.Count > 0)
 		{
-			StackPanel collection = Field("Collection", _collectionBox);
+			StackPanel collection = Field("Section in the template", _collectionBox);
 			collection.Margin = new Thickness(0.0, 8.0, 0.0, 8.0);
 			p.Children.Add(collection);
 			_collectionField = collection;
 		}
-		_typeBox = TypeBox(_artList);
+		StackPanel galleryBox = new StackPanel();
+		DockPanel galleryBar = new DockPanel { Margin = new Thickness(0.0, 0.0, 0.0, 6.0) };
+		Button none = new Button { Content = "None", Style = Theme.Get("Link") };
+		none.Click += (s, e) => TickGallery(false);
+		Button all = new Button { Content = "All", Style = Theme.Get("Link"), Margin = new Thickness(0.0, 0.0, 10.0, 0.0) };
+		all.Click += (s, e) => TickGallery(true);
+		DockPanel.SetDock(none, Dock.Right);
+		DockPanel.SetDock(all, Dock.Right);
+		galleryBar.Children.Add(none);
+		galleryBar.Children.Add(all);
+		galleryBar.Children.Add(new TextBlock { Text = "Pieces (click to take one out or put it back)", FontSize = 12.0, Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center });
+		galleryBox.Children.Add(galleryBar);
+		galleryBox.Children.Add(new Border
+		{
+			BorderBrush = Theme.Line,
+			BorderThickness = new Thickness(1.0),
+			CornerRadius = new CornerRadius(8.0),
+			Padding = new Thickness(4.0),
+			Child = new ScrollViewer { MaxHeight = 330.0, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _gallery }
+		});
+		galleryBox.Children.Add(_galleryNote);
+		Button mix = new Button { Content = "Mix again", Style = Theme.Get("Link"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 4.0, 0.0, 0.0), ToolTip = "Share the pieces out in another random order" };
+		mix.Click += (s, e) => Run(() => _host.Reshuffle());
+		galleryBox.Children.Add(mix);
+		_typeBox = new Border { Child = galleryBox };
 		p.Children.Add(_typeBox);
 		Grid amount = new Grid();
 		amount.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -781,8 +823,87 @@ public class StudioWindow : Window
 	private StackPanel BuildPlantsPanel()
 	{
 		StackPanel p = new StackPanel();
-		p.Children.Add(SmallNote("Plants are the next step to be built. They'll go in meeting rooms, open spaces, lounges, reception and corridors, in corners and along walls, away from doors and walkways. Closed offices only when you allow it."));
+		Button suggest = new Button { Content = "Suggest plants", Padding = new Thickness(16.0, 8.0, 16.0, 8.0), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 8.0, 0.0, 0.0) };
+		suggest.Click += (s, e) => Run(() => _host.SuggestPlants());
+		p.Children.Add(suggest);
+		Button clear = new Button { Content = "Clear plants", Style = Theme.Get("Link"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 6.0, 0.0, 0.0) };
+		clear.Click += (s, e) => Run(() => _host.ClearPlants());
+		p.Children.Add(clear);
+		p.Children.Add(SmallNote("1 plant in rooms up to 15 m², 2 up to 40 m², 3 in bigger ones, in the corners. With a camera path and \"Only suggest where the camera sees\" on, only where the video goes. Plants already in the model count."));
+		p.Children.Add(_plantsInOffices);
+		p.Children.Add(SectionTitle("Plant types"));
+		p.Children.Add(TypeBox(_plantList));
+		p.Children.Add(SmallNote("They're shared out at random among the ticked types (Mix again in Artwork changes the order)."));
 		return p;
+	}
+
+	// Las piezas de la sección elegida (o todas), como tarjetas con su imagen
+	private void FillGallery()
+	{
+		_gallery.Children.Clear();
+		ArtCollection section = (_collectionBox.SelectedIndex > 0) ? _host.Collections[_collectionBox.SelectedIndex - 1] : null;
+		List<TypeItem> items = (section == null) ? _host.ArtTypes : section.Ids.Select((long id) => _host.ArtTypes.FirstOrDefault((TypeItem t) => t.Id == id)).Where((TypeItem t) => t != null).ToList();
+		items.ForEach((TypeItem item) => _gallery.Children.Add(Tile(item)));
+		string text = (items.Count == 0) ? "No artwork here. Pick another section, or load artwork families." : $"{items.Count} piece(s) in {((section == null) ? "the model" : section.Name)}.";
+		if (section != null && section.Unplaceable.Count > 0)
+		{
+			text += $" Not shown: {section.Unplaceable.Count} piece(s) in this section can't go on a wall, because their family isn't face-based or wall-hosted: " + string.Join(", ", section.Unplaceable.Take(6)) + ((section.Unplaceable.Count > 6) ? "…" : "") + ".";
+		}
+		_galleryNote.Text = text;
+	}
+
+	private void TickGallery(bool on)
+	{
+		ArtCollection section = (_collectionBox.SelectedIndex > 0) ? _host.Collections[_collectionBox.SelectedIndex - 1] : null;
+		HashSet<long> shown = (section == null) ? null : new HashSet<long>(section.Ids);
+		_host.ArtTypes.Where((TypeItem t) => shown == null || shown.Contains(t.Id)).ToList().ForEach((TypeItem t) => t.IsChecked = on);
+		FillGallery();
+		Later();
+	}
+
+	private UIElement Tile(TypeItem item)
+	{
+		int cut = item.Label.LastIndexOf(" : ", StringComparison.Ordinal);
+		string type = (cut > 0) ? item.Label.Substring(cut + 3) : item.Label;
+		Image img = new Image { Stretch = Stretch.Uniform };
+		Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() => img.Source = _host.Thumb(item.Id)?.Image));
+		CheckBox check = new CheckBox { IsChecked = item.IsChecked, IsHitTestVisible = false, Focusable = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4.0) };
+		Grid picture = new Grid { Height = 76.0 };
+		picture.Children.Add(new Border { Background = Theme.Canvas, CornerRadius = new CornerRadius(5.0), Padding = new Thickness(6.0), Child = img });
+		picture.Children.Add(check);
+		StackPanel content = new StackPanel();
+		content.Children.Add(picture);
+		content.Children.Add(new TextBlock { Text = type, FontSize = 11.5, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2.0, 4.0, 2.0, 0.0) });
+		if (item.Size != null)
+		{
+			content.Children.Add(new TextBlock { Text = item.Size, FontSize = 10.5, Foreground = Theme.Muted, Margin = new Thickness(2.0, 0.0, 2.0, 0.0) });
+		}
+		Border tile = new Border
+		{
+			Width = 98.0,
+			Margin = new Thickness(3.0),
+			Padding = new Thickness(4.0),
+			CornerRadius = new CornerRadius(7.0),
+			BorderThickness = new Thickness(1.5),
+			Cursor = Cursors.Hand,
+			ToolTip = item.Label,
+			Child = content
+		};
+		void Paint()
+		{
+			tile.BorderBrush = item.IsChecked ? Theme.Accent : Theme.Line;
+			tile.Background = item.IsChecked ? Theme.AccentSoft : Theme.Panel;
+			tile.Opacity = item.IsChecked ? 1.0 : 0.55;
+			check.IsChecked = item.IsChecked;
+		}
+		Paint();
+		tile.MouseLeftButtonUp += (s, e) =>
+		{
+			item.IsChecked = !item.IsChecked;
+			Paint();
+			Later();
+		};
+		return tile;
 	}
 
 	private StackPanel BuildLogoPanel()
@@ -1453,7 +1574,8 @@ public class StudioWindow : Window
 
 	private void RefreshTypes()
 	{
-		Fill(_artList, _host.ArtTypes, "No artwork families in this model. Use Load family to add some.");
+		FillGallery();
+		Fill(_plantList, _host.PlantTypes, "No plant families in this model. Plants are families in the Planting category, or with plant, planter or pot in the name.");
 		Fill(_tvList, _host.TvTypes, "No TV families in this model. Use Load family to add some.");
 	}
 
@@ -1507,10 +1629,6 @@ public class StudioWindow : Window
 		{
 			item.IsChecked = !item.IsChecked;
 			check.IsChecked = item.IsChecked;
-			if (_host.ArtTypes.Contains(item))
-			{
-				_collectionBox.SelectedIndex = 0;
-			}
 			Later();
 		});
 		return row;
@@ -1563,7 +1681,8 @@ public class StudioWindow : Window
 		int tvs = live.Count((PlanMarker m) => m.Use == RoomUse.Tv);
 		int arts = live.Count((PlanMarker m) => m.Use == RoomUse.Artwork);
 		int deletes = _state.Markers.Count((PlanMarker m) => m.Existing && m.Skipped);
-		_summary.Text = ((tvs + arts == 0) ? "Nothing new planned" : $"{Count(tvs, "TV")} and {Count(arts, "artwork")} planned") + ((deletes > 0) ? $", {Count(deletes, "existing piece")} to delete" : "");
+		int plants = live.Count((PlanMarker m) => m.Plant);
+		_summary.Text = ((tvs + arts == 0) ? "Nothing new planned" : $"{Count(tvs, "TV")} and {Count(arts, "artwork")} planned") + ((plants > 0) ? $", {Count(plants, "plant")}" : "") + ((deletes > 0) ? $", {Count(deletes, "existing piece")} to delete" : "");
 		_status.Foreground = Theme.Muted;
 		int problems = _state.Problems.Count + _state.Faces.Count((PlanFace f) => f.On && f.Problem != null);
 		if (message != null)
@@ -1598,6 +1717,8 @@ public class StudioWindow : Window
 		{
 			ArtTypes = _host.ArtTypes.Where((TypeItem t) => t.IsChecked).Select((TypeItem t) => t.Id).ToList(),
 			TvTypes = _host.TvTypes.Where((TypeItem t) => t.IsChecked).Select((TypeItem t) => t.Id).ToList(),
+			PlantTypes = _host.PlantTypes.Where((TypeItem t) => t.IsChecked).Select((TypeItem t) => t.Id).ToList(),
+			PlantsInOffices = _plantsInOffices.IsChecked == true,
 			ArtAlign = (HeightAlign)_alignBox.SelectedIndex,
 			TvAutoSize = _autoSize.IsChecked == true,
 			DrywallOnly = _drywallOnly.IsChecked == true,
@@ -1737,6 +1858,8 @@ public class StudioWindow : Window
 	{
 		_settings.ArtChecked = new HashSet<long>(_host.ArtTypes.Where((TypeItem t) => t.IsChecked).Select((TypeItem t) => t.Id));
 		_settings.TvChecked = new HashSet<long>(_host.TvTypes.Where((TypeItem t) => t.IsChecked).Select((TypeItem t) => t.Id));
+		_settings.PlantChecked = new HashSet<long>(_host.PlantTypes.Where((TypeItem t) => t.IsChecked).Select((TypeItem t) => t.Id));
+		_settings.PlantsInOffices = _plantsInOffices.IsChecked == true;
 		_settings.Uses = AllRooms.ToDictionary((PlanRoom r) => r.Id, (PlanRoom r) => r.Use);
 		_settings.Align = (HeightAlign)_alignBox.SelectedIndex;
 		_settings.HeightText = _heightBox.Text;

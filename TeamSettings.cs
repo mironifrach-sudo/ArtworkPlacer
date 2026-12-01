@@ -27,6 +27,8 @@ public class TeamSettings
 
 	public RoomNameRules RoomNames = new RoomNameRules();
 
+	public PlantRules Plants = new PlantRules();
+
 	private static TeamSettings _current;
 
 	// Where the rules came from: the file path, or a note that the built-in defaults are in use
@@ -109,6 +111,13 @@ public class TeamSettings
 		s.Defaults.PlaceLogo = def.Bool("placeLogo", s.Defaults.PlaceLogo);
 		s.Defaults.AccentBehindTv = def.Bool("accentBehindTv", s.Defaults.AccentBehindTv);
 		s.Defaults.ArtworkAmount = (int)Math.Round(def.Num("artworkAmount", s.Defaults.ArtworkAmount));
+		Json plants = r.Obj("plants");
+		s.Plants.FamilyWords = plants.Words("familyWords", s.Plants.FamilyWords);
+		s.Plants.Rooms = plants.Words("rooms", s.Plants.Rooms);
+		s.Plants.PerRoom = plants.Counts("perRoom", s.Plants.PerRoom);
+		s.Plants.CornerClearanceCm = plants.Num("cornerClearanceCm", s.Plants.CornerClearanceCm);
+		s.Plants.DoorClearanceCm = plants.Num("doorClearanceCm", s.Plants.DoorClearanceCm);
+		s.Plants.MinSpacingCm = plants.Num("minSpacingCm", s.Plants.MinSpacingCm);
 		Json names = r.Obj("roomNames");
 		RoomNameRules n = s.RoomNames;
 		n.TvRooms = names.Words("tvRooms", n.TvRooms);
@@ -242,6 +251,40 @@ public class TeamSettings
 			return result;
 		}
 
+		// [{"upToM2": 15, "count": 1}, ...]
+		public List<PlantCount> Counts(string key, List<PlantCount> fallback)
+		{
+			if (!TryGet(key, out object v))
+			{
+				return fallback;
+			}
+			if (v is string || !(v is IEnumerable list))
+			{
+				throw new FormatException(Name(key) + " must be a list like [{\"upToM2\": 15, \"count\": 1}, ...]");
+			}
+			List<PlantCount> steps = new List<PlantCount>();
+			foreach (object item in list)
+			{
+				if (!(item is Dictionary<string, object> d))
+				{
+					throw new FormatException(Name(key) + " must contain steps like {\"upToM2\": 15, \"count\": 1}");
+				}
+				Json step = new Json(d, Name(key));
+				double upTo = step.Num("upToM2", -1.0);
+				int count = (int)Math.Round(step.Num("count", -1.0));
+				if (upTo <= 0.0 || count < 0)
+				{
+					throw new FormatException(Name(key) + ": every step needs upToM2 (more than 0) and count (0 or more)");
+				}
+				steps.Add(new PlantCount { UpToM2 = upTo, Count = count });
+			}
+			if (steps.Count == 0)
+			{
+				throw new FormatException(Name(key) + " needs at least one step");
+			}
+			return steps.OrderBy((PlantCount c) => c.UpToM2).ToList();
+		}
+
 		// [{"upToM": 4.5, "inch": 55}, ...]
 		public List<TvSizeStep> Steps(string key, List<TvSizeStep> fallback)
 		{
@@ -358,6 +401,39 @@ public class TvRules
 
 	// The TV is at most this share of its wall's length, so it never looks squeezed in
 	public double MaxWallShare = 0.55;
+}
+
+// Plantas: qué familias son plantas, en qué rooms van, cuántas según el tamaño y con qué distancias
+public class PlantRules
+{
+	public string[] FamilyWords = { "plant", "planter", "pot", "ficus", "monstera", "palm", "צמח", "עציץ" };
+
+	public string[] Rooms = { "meeting", "conference", "boardroom", "board room", "open space", "open office", "open plan", "workstation", "lounge", "comfort", "reception", "lobby", "waiting", "corridor", "hall", "kitchen", "pantry", "break", "ישיבות", "ישיבה", "מסדרון", "לובי", "קבלה", "מטבח" };
+
+	public List<PlantCount> PerRoom = new List<PlantCount>
+	{
+		new PlantCount { UpToM2 = 15.0, Count = 1 },
+		new PlantCount { UpToM2 = 40.0, Count = 2 },
+		new PlantCount { UpToM2 = 99999.0, Count = 3 }
+	};
+
+	public double CornerClearanceCm = 35.0;
+
+	public double DoorClearanceCm = 120.0;
+
+	public double MinSpacingCm = 150.0;
+
+	public int CountFor(double m2)
+	{
+		return (PerRoom.FirstOrDefault((PlantCount c) => m2 <= c.UpToM2) ?? PerRoom.Last()).Count;
+	}
+}
+
+public class PlantCount
+{
+	public double UpToM2;
+
+	public int Count;
 }
 
 public class TvSizeStep

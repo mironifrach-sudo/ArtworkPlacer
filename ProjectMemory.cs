@@ -47,6 +47,10 @@ public class ProjectMemory
 
 	public HashSet<long> TvChecked = new HashSet<long>();
 
+	public HashSet<long> PlantChecked = new HashSet<long>();
+
+	public bool PlantsInOffices;
+
 	public PlanSnapshot Plan;
 
 	public string CameraPath;
@@ -79,6 +83,8 @@ public class ProjectMemory
 			RoomZones = new Dictionary<long, ArtZone>(s.RoomZones),
 			ArtChecked = new HashSet<long>(s.ArtChecked),
 			TvChecked = new HashSet<long>(s.TvChecked),
+			PlantChecked = new HashSet<long>(s.PlantChecked),
+			PlantsInOffices = s.PlantsInOffices,
 			Plan = s.Plan,
 			CameraPath = s.CameraPath,
 			ShowPath = s.ShowPath,
@@ -105,6 +111,8 @@ public class ProjectMemory
 		if (Has("roomZones")) s.RoomZones = new Dictionary<long, ArtZone>(RoomZones);
 		if (Has("artChecked")) s.ArtChecked = new HashSet<long>(ArtChecked);
 		if (Has("tvChecked")) s.TvChecked = new HashSet<long>(TvChecked);
+		if (Has("plantChecked")) s.PlantChecked = new HashSet<long>(PlantChecked);
+		if (Has("plantsInOffices")) s.PlantsInOffices = PlantsInOffices;
 		if (Has("plan") && Plan != null) s.Plan = Plan;
 		if (Has("cameraPath")) s.CameraPath = CameraPath;
 		if (Has("showPath")) s.ShowPath = ShowPath;
@@ -139,6 +147,8 @@ public class ProjectMemory
 			["roomZones"] = RoomZones.OrderBy((KeyValuePair<long, ArtZone> kv) => kv.Key).ToDictionary((KeyValuePair<long, ArtZone> kv) => Key(kv.Key), (KeyValuePair<long, ArtZone> kv) => (object)kv.Value.ToString()),
 			["artChecked"] = ArtChecked.OrderBy((long id) => id).ToArray(),
 			["tvChecked"] = TvChecked.OrderBy((long id) => id).ToArray(),
+			["plantChecked"] = PlantChecked.OrderBy((long id) => id).ToArray(),
+			["plantsInOffices"] = PlantsInOffices,
 			["plan"] = (Plan == null) ? null : PlanToJson(Plan),
 			["cameraPath"] = CameraPath,
 			["showPath"] = ShowPath,
@@ -194,6 +204,8 @@ public class ProjectMemory
 			m.RoomZones = Map(d, "roomZones", (object v) => (v is string s && Enum.TryParse(s, out ArtZone z)) ? new ArtZone?(z) : null);
 			m.ArtChecked = Ids(d, "artChecked");
 			m.TvChecked = Ids(d, "tvChecked");
+			m.PlantChecked = Ids(d, "plantChecked");
+			m.PlantsInOffices = Get(d, "plantsInOffices") is bool inOffices && inOffices;
 			m.Plan = (Get(d, "plan") is Dictionary<string, object> plan) ? PlanFromJson(plan) : null;
 			m.CameraPath = Str(d, "cameraPath");
 			m.ShowPath = !(Get(d, "showPath") is bool show) || show;
@@ -221,7 +233,9 @@ public class ProjectMemory
 			["accentOff"] = p.AccentOff.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
 			["logoOn"] = p.LogoOn.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
 			["logoAutoOff"] = p.LogoAutoOff,
-			["removeExisting"] = p.RemoveExisting.Distinct().OrderBy((long id) => id).ToArray()
+			["removeExisting"] = p.RemoveExisting.Distinct().OrderBy((long id) => id).ToArray(),
+			["plants"] = p.Plants.ToArray(),
+			["seed"] = p.Seed
 		};
 	}
 
@@ -238,7 +252,9 @@ public class ProjectMemory
 			LogoOn = Strings(d, "logoOn"),
 			LogoAutoOff = Get(d, "logoAutoOff") is bool off && off,
 			RemoveExisting = Ids(d, "removeExisting").ToList(),
-			TvWalls = Map(d, "tvWalls", (object v) => v as string)
+			TvWalls = Map(d, "tvWalls", (object v) => v as string),
+			Plants = Strings(d, "plants"),
+			Seed = IsNumber(Get(d, "seed")) ? Convert.ToInt32(Get(d, "seed"), CultureInfo.InvariantCulture) : 0
 		};
 		if (Get(d, "pins") is Dictionary<string, object> pins)
 		{

@@ -325,6 +325,8 @@ internal class RevitStudioHost : IStudioHost
 
 		public bool Tv;
 
+		public bool Plant;
+
 		public Point Center;
 
 		public Vector Along;
@@ -384,19 +386,30 @@ internal class RevitStudioHost : IStudioHost
 	// Materiales y tipos de muro para el accent wall; el material que pide el diseño sale de su *_materials.json
 	private void CollectAccent(DesignLayout layout)
 	{
-		Materials = (from Material m in new FilteredElementCollector(_doc).OfClass(typeof(Material))
+		List<NamedId> allMaterials = (from Material m in new FilteredElementCollector(_doc).OfClass(typeof(Material))
 			orderby m.Name
 			select new NamedId { Id = m.Id.Value, Name = m.Name }).ToList();
+		// Solo los materiales de accent wall (con "accent wall" en el nombre); si no hay ninguno, todos
+		List<NamedId> accentMaterials = allMaterials.Where((NamedId m) => Norm(m.Name).Replace(" ", "").Contains("accentwall")).ToList();
+		Materials = (accentMaterials.Count > 0) ? accentMaterials : allMaterials;
 		AccentWallTypes = (from WallType t in new FilteredElementCollector(_doc).OfClass(typeof(WallType))
 			where t.Kind == WallKind.Basic
 			orderby t.Name.IndexOf("accent", StringComparison.OrdinalIgnoreCase) < 0, t.Name
 			select new NamedId { Id = t.Id.Value, Name = t.Name }).ToList();
 		string wanted = DesignAccentMaterial(layout, out var source);
-		NamedId match = MatchName(Materials, wanted);
+		NamedId match = MatchName(allMaterials, wanted);
+		if (match != null && !Materials.Contains(match))
+		{
+			Materials.Insert(0, match);
+		}
 		AccentMaterialDefault = match?.Id ?? -1L;
 		NamedId accentType = AccentWallTypes.FirstOrDefault((NamedId t) => t.Name.IndexOf("accent", StringComparison.OrdinalIgnoreCase) >= 0 && wanted != null && Norm(t.Name).Contains(Norm(wanted))) ?? AccentWallTypes.FirstOrDefault((NamedId t) => t.Name.IndexOf("accent", StringComparison.OrdinalIgnoreCase) >= 0);
 		AccentWallTypeDefault = accentType?.Id ?? -1L;
-		if (wanted == null)
+		if (accentMaterials.Count == 0)
+		{
+			AccentNote = "No material in this model has \"accent wall\" in its name, so all materials are listed.";
+		}
+		else if (wanted == null)
 		{
 			AccentNote = "Pick the accent material (no *_materials.json found for this design).";
 		}
@@ -1471,6 +1484,10 @@ internal class RevitStudioHost : IStudioHost
 		MeasureArt(ArtTypes);
 		ArtTypes = ArtTypes.OrderBy((TypeItem t) => (t.Area > 0.0) ? 0 : 1).ThenBy((TypeItem t) => t.Area).ThenBy((TypeItem t) => t.Label).ToList();
 		TvTypes = Keep(TvTypes, tv.Concat(loaded.Where((TypeItem t) => PlaceTvCommand.LooksLikeTv(t.Label))).ToList(), fresh);
+		// Plantas: categoría Planting o un nombre de la lista del equipo (sin las que ya son arte o TV)
+		List<TypeItem> plantTypes = all.Where((TypeItem t) => !art.Contains(t) && !tv.Contains(t) && IsPlant(_doc.GetElement(new ElementId(t.Id)) as FamilySymbol)).ToList();
+		plantTypes.ForEach((TypeItem t) => t.IsChecked = true);
+		PlantTypes = Keep(PlantTypes, plantTypes, fresh);
 	}
 
 	// Ancho × alto de cada pieza, de una instancia en el modelo (las secciones de artwork las tienen)
@@ -1676,6 +1693,7 @@ internal class RevitStudioHost : IStudioHost
 			ArtCollection c = Collections.FirstOrDefault((ArtCollection x) => x.Name == collection);
 			symbols = (c == null) ? new List<FamilySymbol>() : Symbols(c.Ids);
 		}
+		symbols = Shuffled(symbols, collection);
 		Activate(symbols);
 		placer = (symbols.Count == 0) ? null : new WallPlacer(_doc, symbols, _req.ArtHeight, _req.ArtAlign, _req.Clearance, gap, max, SideMode.Auto, Fmt);
 		_placerGap[collection] = gap;
@@ -1746,7 +1764,10 @@ internal class RevitStudioHost : IStudioHost
 			f.On = false;
 		}
 		_tvSymbols = Symbols(req.TvTypes);
-		_artSymbols = Symbols(req.ArtTypes);
+		_artSymbols = Shuffled(Symbols(req.ArtTypes), "art");
+		_plantSymbols = Shuffled(Symbols(req.PlantTypes), "plants");
+		_plantsInOffices = req.PlantsInOffices;
+		ReassignPlants(all: false);
 		_tvPlacer = new TvPlacer(_doc, _tvSymbols, req.Clearance, req.TvBottom, req.TvAutoSize, TeamSettings.Current.Tv.RoomDepthFactor, Fmt);
 		_wallPlacer = new WallPlacer(_doc, _artSymbols, req.ArtHeight, req.ArtAlign, req.Clearance, req.Gap, req.MaxPerFace, SideMode.Auto, Fmt);
 		_doors = PlaceTvCommand.DoorBoxes(_doc);
@@ -2027,6 +2048,10 @@ internal class RevitStudioHost : IStudioHost
 
 	public PreviewResult RemovePiece(int markerKey)
 	{
+		if (_plants.RemoveAll((PlantPlan p) => p.Key == markerKey) > 0)
+		{
+			return State(null);
+		}
 		ArtPlan a = _artPlans.FirstOrDefault((ArtPlan x) => x.Key == markerKey && x.Manual);
 		if (a != null && _manual.TryGetValue(a.Face.Key, out var list))
 		{
@@ -2171,6 +2196,406 @@ internal class RevitStudioHost : IStudioHost
 		return State(null);
 	}
 
+	// ---- Plantas ----
+
+	private class PlantPlan
+	{
+		public int Key;
+
+		public long LevelId;
+
+		public long RoomId;
+
+		public Point At;
+
+		public FamilySymbol Symbol;
+
+		public bool Manual;
+	}
+
+	private readonly List<PlantPlan> _plants = new List<PlantPlan>();
+
+	private int _plantKey = 1400000000;
+
+	private List<FamilySymbol> _plantSymbols = new List<FamilySymbol>();
+
+	private int _plantIndex;
+
+	private bool _plantsInOffices;
+
+	public List<TypeItem> PlantTypes { get; private set; } = new List<TypeItem>();
+
+	// Muebles por nivel (rectángulos del plano): una planta no va encima de un mueble
+	private Dictionary<long, List<Rect>> _plantObstacles;
+
+	// Diámetro con que se dibuja una planta en el plano
+	private static readonly double PlantSize = UnitUtils.ConvertToInternalUnits(60.0, UnitTypeId.Centimeters);
+
+	private static readonly BuiltInCategory[] PlantObstacleCategories =
+	{
+		BuiltInCategory.OST_Furniture,
+		BuiltInCategory.OST_FurnitureSystems,
+		BuiltInCategory.OST_Casework,
+		BuiltInCategory.OST_SpecialityEquipment,
+		BuiltInCategory.OST_PlumbingFixtures
+	};
+
+	internal static bool LooksLikePlant(string name)
+	{
+		return Has(name ?? "", TeamSettings.Current.Plants.FamilyWords);
+	}
+
+	private static bool IsPlant(FamilySymbol s)
+	{
+		return s != null && (s.Category?.Id.Value == (long)BuiltInCategory.OST_Planting || LooksLikePlant(s.FamilyName + " " + s.Name));
+	}
+
+	private FamilySymbol NextPlantSymbol()
+	{
+		if (_plantSymbols.Count == 0)
+		{
+			return null;
+		}
+		FamilySymbol s = _plantSymbols[_plantIndex % _plantSymbols.Count];
+		_plantIndex++;
+		return s;
+	}
+
+	// Los tipos marcados cambiaron (o el orden al azar): las plantas con un tipo que ya no está toman otro
+	private void ReassignPlants(bool all)
+	{
+		_plantIndex = 0;
+		HashSet<long> ok = new HashSet<long>(_plantSymbols.Select((FamilySymbol s) => s.Id.Value));
+		foreach (PlantPlan p in _plants.Where((PlantPlan p) => all || p.Symbol == null || !ok.Contains(p.Symbol.Id.Value)))
+		{
+			p.Symbol = NextPlantSymbol() ?? p.Symbol;
+		}
+	}
+
+	// Un room lleva plantas si su nombre está en la lista del equipo; las oficinas cerradas solo si se permite
+	private bool PlantRoom(string name)
+	{
+		if (string.IsNullOrWhiteSpace(name) || WallRules.IsService(name))
+		{
+			return false;
+		}
+		if (WallRules.IsPrivateOffice(name))
+		{
+			return _plantsInOffices;
+		}
+		return Has(name, TeamSettings.Current.Plants.Rooms);
+	}
+
+	public PreviewResult SuggestPlants()
+	{
+		if (_req == null)
+		{
+			return null;
+		}
+		if (_plantSymbols.Count == 0)
+		{
+			return State("Tick at least one plant type to get plant suggestions.");
+		}
+		PlantRules rules = TeamSettings.Current.Plants;
+		double clear = UnitUtils.ConvertToInternalUnits(rules.CornerClearanceCm, UnitTypeId.Centimeters);
+		double doorClear = UnitUtils.ConvertToInternalUnits(rules.DoorClearanceCm, UnitTypeId.Centimeters);
+		double spacing = UnitUtils.ConvertToInternalUnits(rules.MinSpacingCm, UnitTypeId.Centimeters);
+		double radius = PlantSize / 2.0;
+		CollectFurniture();
+		_plants.RemoveAll((PlantPlan p) => !p.Manual);
+		_plantIndex = 0;
+		int rooms = 0;
+		foreach (PlanLevel level in Levels)
+		{
+			List<Rect> furniture = _plantObstacles.TryGetValue(level.Id, out List<Rect> f) ? f : new List<Rect>();
+			List<Point> taken = _plants.Where((PlantPlan p) => p.LevelId == level.Id).Select((PlantPlan p) => p.At)
+				.Concat(_existing.Where((ExistingPiece e) => e.Plant && e.LevelId == level.Id && !_removeExisting.Contains(e.Id)).Select((ExistingPiece e) => e.Center)).ToList();
+			foreach (PlanRoom room in level.Rooms.Where((PlanRoom r) => r.Loops.Count > 0 && PlantRoom(r.Name)))
+			{
+				double m2 = UnitUtils.ConvertFromInternalUnits(Math.Abs(SignedArea(room.Loops[0])), UnitTypeId.SquareMeters);
+				int want = rules.CountFor(m2)
+					- _plants.Count((PlantPlan p) => p.RoomId == room.Id)
+					- _existing.Count((ExistingPiece e) => e.Plant && e.RoomId == room.Id && !_removeExisting.Contains(e.Id));
+				if (want <= 0)
+				{
+					continue;
+				}
+				List<Point> spots = CornerSpots(room.Loops[0], clear)
+					.Where((Point s) => level.Doors.All((PlanDoor d) => (s - d.Center).Length >= doorClear))
+					.Where((Point s) => furniture.All((Rect r) => !Inflate(r, radius).Contains(s)))
+					.Where((Point s) => PointSeen(s, level.Id))
+					.OrderByDescending((Point s) => level.Doors.Count == 0 ? 0.0 : level.Doors.Min((PlanDoor d) => (s - d.Center).Length))
+					.ToList();
+				int added = 0;
+				foreach (Point s in spots)
+				{
+					if (added >= want)
+					{
+						break;
+					}
+					if (taken.Any((Point t) => (t - s).Length < spacing))
+					{
+						continue;
+					}
+					_plants.Add(new PlantPlan { Key = ++_plantKey, LevelId = level.Id, RoomId = room.Id, At = s, Symbol = NextPlantSymbol() });
+					taken.Add(s);
+					added++;
+				}
+				if (added > 0)
+				{
+					rooms++;
+				}
+			}
+		}
+		int count = _plants.Count((PlantPlan p) => !p.Manual);
+		string along = CameraFilters ? " where the camera sees" : "";
+		return State((count == 0) ? ("No free corners" + along + " for plants. Click inside a room to add one.") : $"Suggested {count} plant(s) in {rooms} room(s){along}. Click a plant to leave it out, or click inside a room to add one.");
+	}
+
+	public PreviewResult ClearPlants()
+	{
+		_plants.Clear();
+		return State("Plants cleared.");
+	}
+
+	public PreviewResult AddPlant(long levelId, Point at)
+	{
+		if (_req == null)
+		{
+			return null;
+		}
+		FamilySymbol s = NextPlantSymbol();
+		if (s == null)
+		{
+			return State("Tick at least one plant type first.");
+		}
+		PlanLevel level = Levels.FirstOrDefault((PlanLevel l) => l.Id == levelId);
+		PlanRoom room = level?.Rooms.FirstOrDefault((PlanRoom r) => r.Loops.Count > 0 && Inside(r.Loops[0], at));
+		_plants.Add(new PlantPlan { Key = ++_plantKey, LevelId = levelId, RoomId = room?.Id ?? 0, At = at, Symbol = s, Manual = true });
+		return State("Plant added. Click it to take it off.");
+	}
+
+	public PreviewResult Reshuffle()
+	{
+		if (_req == null)
+		{
+			return null;
+		}
+		_seed++;
+		Plan(_req);
+		ReassignPlants(all: true);
+		return State("Mixed the pieces in a new random order.");
+	}
+
+	private PlanMarker PlantMarker(PlantPlan p)
+	{
+		return new PlanMarker
+		{
+			Key = p.Key,
+			LevelId = p.LevelId,
+			RoomId = p.RoomId,
+			Use = RoomUse.None,
+			Center = p.At,
+			Along = new Vector(1.0, 0.0),
+			Normal = new Vector(0.0, 1.0),
+			Width = PlantSize,
+			Label = (p.Symbol != null) ? (p.Symbol.FamilyName + " : " + p.Symbol.Name) : "Plant",
+			Plant = true,
+			Manual = p.Manual
+		};
+	}
+
+	private FamilyInstance PlacePlant(PlantPlan p)
+	{
+		Level level = _doc.GetElement(new ElementId(p.LevelId)) as Level;
+		if (level == null)
+		{
+			throw new InvalidOperationException("its level isn't in the model");
+		}
+		if (!p.Symbol.IsActive)
+		{
+			p.Symbol.Activate();
+		}
+		FamilyInstance fi = _doc.Create.NewFamilyInstance(new XYZ(p.At.X, p.At.Y, level.ProjectElevation), p.Symbol, level, Autodesk.Revit.DB.Structure.StructuralType.NonStructural);
+		fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set("QbiqPlants");
+		return fi;
+	}
+
+	private void CollectFurniture()
+	{
+		if (_plantObstacles != null)
+		{
+			return;
+		}
+		_plantObstacles = new Dictionary<long, List<Rect>>();
+		ElementMulticategoryFilter filter = new ElementMulticategoryFilter(PlantObstacleCategories);
+		foreach (FamilyInstance fi in new FilteredElementCollector(_doc).WherePasses(filter).WhereElementIsNotElementType().OfType<FamilyInstance>())
+		{
+			if (fi.Symbol == null || IsPlant(fi.Symbol) || PlaceTvCommand.LooksLikeTv(fi.Symbol.FamilyName))
+			{
+				continue;
+			}
+			BoundingBoxXYZ bb = fi.get_BoundingBox(null);
+			if (bb == null)
+			{
+				continue;
+			}
+			long level = LevelIdOf(fi);
+			if (!_plantObstacles.TryGetValue(level, out List<Rect> list))
+			{
+				list = new List<Rect>();
+				_plantObstacles[level] = list;
+			}
+			list.Add(new Rect(new Point(bb.Min.X, bb.Min.Y), new Point(bb.Max.X, bb.Max.Y)));
+		}
+	}
+
+	private static Rect Inflate(Rect r, double by)
+	{
+		r.Inflate(by, by);
+		return r;
+	}
+
+	private static double SignedArea(Point[] loop)
+	{
+		double a = 0.0;
+		for (int i = 0, j = loop.Length - 1; i < loop.Length; j = i++)
+		{
+			a += (loop[j].X * loop[i].Y) - (loop[i].X * loop[j].Y);
+		}
+		return a / 2.0;
+	}
+
+	// Las esquinas de un room (las que miran hacia adentro), corridas "clear" de cada muro
+	private static List<Point> CornerSpots(Point[] loop, double clear)
+	{
+		List<Point> result = new List<Point>();
+		List<Point> pts = new List<Point>();
+		foreach (Point p in loop)
+		{
+			if (pts.Count == 0 || (p - pts[pts.Count - 1]).Length > 0.05)
+			{
+				pts.Add(p);
+			}
+		}
+		if (pts.Count > 1 && (pts[0] - pts[pts.Count - 1]).Length <= 0.05)
+		{
+			pts.RemoveAt(pts.Count - 1);
+		}
+		// Sin los puntos casi en línea recta (curvas tesseladas, tramos partidos)
+		for (bool changed = true; changed && pts.Count > 3;)
+		{
+			changed = false;
+			for (int i = 0; i < pts.Count && pts.Count > 3; i++)
+			{
+				Vector e1 = pts[i] - pts[(i - 1 + pts.Count) % pts.Count];
+				Vector e2 = pts[(i + 1) % pts.Count] - pts[i];
+				if (e1.Length < 1E-06 || e2.Length < 1E-06 || Math.Abs(Vector.AngleBetween(e1, e2)) < 12.0)
+				{
+					pts.RemoveAt(i);
+					changed = true;
+					break;
+				}
+			}
+		}
+		if (pts.Count < 3)
+		{
+			return result;
+		}
+		Point[] poly = pts.ToArray();
+		bool ccw = SignedArea(poly) > 0.0;
+		for (int i = 0; i < pts.Count; i++)
+		{
+			Point v = pts[i];
+			Vector e1 = v - pts[(i - 1 + pts.Count) % pts.Count];
+			Vector e2 = pts[(i + 1) % pts.Count] - v;
+			double cross = e1.X * e2.Y - e1.Y * e2.X;
+			if (ccw ? (cross <= 0.0) : (cross >= 0.0))
+			{
+				continue;
+			}
+			e1.Normalize();
+			e2.Normalize();
+			Vector n1 = ccw ? new Vector(0.0 - e1.Y, e1.X) : new Vector(e1.Y, 0.0 - e1.X);
+			Vector n2 = ccw ? new Vector(0.0 - e2.Y, e2.X) : new Vector(e2.Y, 0.0 - e2.X);
+			Point spot = v + n1 * clear + n2 * clear;
+			if (Inside(poly, spot) && EdgeDistance(poly, spot) >= clear * 0.8)
+			{
+				result.Add(spot);
+			}
+		}
+		return result;
+	}
+
+	private static double EdgeDistance(Point[] poly, Point p)
+	{
+		double best = double.MaxValue;
+		for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+		{
+			Vector ab = poly[i] - poly[j];
+			double t = (ab.LengthSquared < 1E-12) ? 0.0 : Math.Max(0.0, Math.Min(1.0, Vector.Multiply(p - poly[j], ab) / ab.LengthSquared));
+			best = Math.Min(best, (p - (poly[j] + ab * t)).Length);
+		}
+		return best;
+	}
+
+	// Un punto del piso que la cámara ve (cerca, dentro del campo de visión, sin muro en medio)
+	private bool PointSeen(Point q, long levelId)
+	{
+		if (!CameraFilters)
+		{
+			return true;
+		}
+		if (levelId != _camLevel)
+		{
+			return false;
+		}
+		EnsureCamWalls();
+		for (int i = 0; i < _camPoints.Count; i++)
+		{
+			Vector d = q - _camPoints[i];
+			double dist = d.Length;
+			if (dist > CamReach || dist < 1E-06)
+			{
+				continue;
+			}
+			Vector look = _camLooks[i];
+			if (look.Length > 1E-06 && Vector.Multiply(look, d) < CamCosHalfFov * dist)
+			{
+				continue;
+			}
+			if (!Blocked(_camPoints[i], q))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// ---- Orden al azar de las piezas ----
+
+	private int _seed;
+
+	// El mismo orden mientras no se pida otro, así el plano no cambia en cada ajuste
+	private List<FamilySymbol> Shuffled(List<FamilySymbol> symbols, string salt)
+	{
+		List<FamilySymbol> list = symbols.OrderBy((FamilySymbol s) => s.Id.Value).ToList();
+		int h = 17;
+		foreach (char ch in salt ?? "")
+		{
+			h = unchecked(h * 31 + ch);
+		}
+		Random rng = new Random(unchecked(_seed * 7919 + h));
+		for (int i = list.Count - 1; i > 0; i--)
+		{
+			int j = rng.Next(i + 1);
+			FamilySymbol tmp = list[i];
+			list[i] = list[j];
+			list[j] = tmp;
+		}
+		return list;
+	}
+
 	// ---- Lo que ve la cámara ----
 
 	private List<Point> _camPoints;
@@ -2247,19 +2672,7 @@ internal class RevitStudioHost : IStudioHost
 		{
 			return seen;
 		}
-		if (_camWalls == null)
-		{
-			PlanLevel level = Levels.FirstOrDefault((PlanLevel l) => l.Id == _camLevel);
-			_camWalls = new List<Tuple<Point, Point>>();
-			_camDoors = level?.Doors ?? new List<PlanDoor>();
-			foreach (PlanWall w in (level?.Walls ?? new List<PlanWall>()).Where((PlanWall w) => !w.Separator && !w.Glass))
-			{
-				for (int i = 0; i + 1 < w.Path.Length; i++)
-				{
-					_camWalls.Add(Tuple.Create(w.Path[i], w.Path[i + 1]));
-				}
-			}
-		}
+		EnsureCamWalls();
 		Point a = new Point(f.Face.A.X, f.Face.A.Y);
 		Point b = new Point(f.Face.B.X, f.Face.B.Y);
 		Vector n = new Vector(f.Face.Normal.X, f.Face.Normal.Y);
@@ -2298,6 +2711,24 @@ internal class RevitStudioHost : IStudioHost
 			}
 		}
 		return _seen[f.Key] = seen;
+	}
+
+	private void EnsureCamWalls()
+	{
+		if (_camWalls != null)
+		{
+			return;
+		}
+		PlanLevel level = Levels.FirstOrDefault((PlanLevel l) => l.Id == _camLevel);
+		_camWalls = new List<Tuple<Point, Point>>();
+		_camDoors = level?.Doors ?? new List<PlanDoor>();
+		foreach (PlanWall w in (level?.Walls ?? new List<PlanWall>()).Where((PlanWall w) => !w.Separator && !w.Glass))
+		{
+			for (int i = 0; i + 1 < w.Path.Length; i++)
+			{
+				_camWalls.Add(Tuple.Create(w.Path[i], w.Path[i + 1]));
+			}
+		}
 	}
 
 	private bool Blocked(Point p, Point q)
@@ -2627,6 +3058,7 @@ internal class RevitStudioHost : IStudioHost
 		{
 			result.Uses[id] = RoomUse.Artwork;
 		}
+		result.Markers.AddRange(_plants.Select(PlantMarker));
 		result.Markers.AddRange(_existing.Select(ExistingMarker));
 		foreach (ExistingPiece e in _existing.Where((ExistingPiece e) => e.Tv && e.RoomId != 0 && !_removeExisting.Contains(e.Id)))
 		{
@@ -2766,9 +3198,10 @@ internal class RevitStudioHost : IStudioHost
 				continue;
 			}
 			string comments = fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString();
-			bool tv = comments == "TvPlacer" || PlaceTvCommand.LooksLikeTv(family);
-			bool art = !tv && (comments == "ArtworkPlacer" || artSymbols.Contains(fi.Symbol.Id.Value) || PlaceArtworkCommand.LooksLikeArtwork(family));
-			if (!tv && !art)
+			bool plant = comments == "QbiqPlants" || IsPlant(fi.Symbol);
+			bool tv = !plant && (comments == "TvPlacer" || PlaceTvCommand.LooksLikeTv(family));
+			bool art = !tv && !plant && (comments == "ArtworkPlacer" || artSymbols.Contains(fi.Symbol.Id.Value) || PlaceArtworkCommand.LooksLikeArtwork(family));
+			if (!tv && !art && !plant)
 			{
 				continue;
 			}
@@ -2789,7 +3222,7 @@ internal class RevitStudioHost : IStudioHost
 			}
 			PlanRoom room = level.Rooms.FirstOrDefault((PlanRoom r) => r.Loops.Count > 0 && Inside(r.Loops[0], at));
 			// Fuera de los rooms solo cuenta si cuelga de un muro del plano (no las muestras sueltas del template)
-			if (room == null && !(fi.Host is Wall hostWall && planWalls.Contains(hostWall.Id.Value)))
+			if (room == null && (plant || !(fi.Host is Wall hostWall && planWalls.Contains(hostWall.Id.Value))))
 			{
 				continue;
 			}
@@ -2800,10 +3233,11 @@ internal class RevitStudioHost : IStudioHost
 				LevelId = level.Id,
 				RoomId = room?.Id ?? 0,
 				Tv = tv,
+				Plant = plant,
 				Center = at,
 				Along = V(along),
 				Normal = V(normal),
-				Width = Math.Max(Math.Abs(size.X * along.X) + Math.Abs(size.Y * along.Y), 0.3),
+				Width = plant ? Math.Max(size.X, size.Y) : Math.Max(Math.Abs(size.X * along.X) + Math.Abs(size.Y * along.Y), 0.3),
 				Label = family + " : " + fi.Symbol.Name
 			});
 		}
@@ -2848,12 +3282,13 @@ internal class RevitStudioHost : IStudioHost
 			Key = e.Key,
 			LevelId = e.LevelId,
 			RoomId = e.RoomId,
-			Use = e.Tv ? RoomUse.Tv : RoomUse.Artwork,
+			Use = e.Tv ? RoomUse.Tv : (e.Plant ? RoomUse.None : RoomUse.Artwork),
+			Plant = e.Plant,
 			Center = e.Center,
 			Along = e.Along,
 			Normal = e.Normal,
 			Width = e.Width,
-			Label = (e.Tv ? "Existing TV: " : "Existing: ") + e.Label,
+			Label = (e.Tv ? "Existing TV: " : (e.Plant ? "Existing plant: " : "Existing: ")) + e.Label,
 			Existing = true,
 			Skipped = _removeExisting.Contains(e.Id)
 		};
@@ -2930,6 +3365,8 @@ internal class RevitStudioHost : IStudioHost
 		snap.LogoOn.AddRange(_logoOn.Where(ids.ContainsKey).Select((int k) => ids[k]));
 		snap.LogoAutoOff = _logoAutoOff;
 		snap.RemoveExisting.AddRange(_removeExisting);
+		snap.Seed = _seed;
+		snap.Plants.AddRange(_plants.Where((PlantPlan p) => p.Symbol != null).Select((PlantPlan p) => string.Join("|", p.LevelId.ToString(CultureInfo.InvariantCulture), p.At.X.ToString("0.###", CultureInfo.InvariantCulture), p.At.Y.ToString("0.###", CultureInfo.InvariantCulture), p.Symbol.Id.Value.ToString(CultureInfo.InvariantCulture), p.Manual ? "1" : "0")));
 		return snap;
 	}
 
@@ -2940,6 +3377,13 @@ internal class RevitStudioHost : IStudioHost
 		{
 			return null;
 		}
+		// El orden al azar guardado: las piezas salen iguales que cuando se guardó
+		if (snap.Seed != _seed)
+		{
+			_seed = snap.Seed;
+			Plan(_req);
+		}
+		RestorePlants(snap.Plants);
 		Dictionary<string, FaceState> byId = new Dictionary<string, FaceState>();
 		foreach (FaceState f in _faces)
 		{
@@ -3029,6 +3473,33 @@ internal class RevitStudioHost : IStudioHost
 		return State((missing > 0) ? $"Opened the plan saved in this project. {missing} saved wall(s) can't take artwork anymore (the model changed, or a TV uses them), so they were left out." : "Opened the plan saved in this project.");
 	}
 
+	private void RestorePlants(List<string> saved)
+	{
+		_plants.Clear();
+		HashSet<long> levels = new HashSet<long>(Levels.Select((PlanLevel l) => l.Id));
+		foreach (string line in saved ?? new List<string>())
+		{
+			string[] p = line.Split('|');
+			if (p.Length < 5 || !long.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long level) || !levels.Contains(level)
+				|| !double.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) || !double.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double y)
+				|| !long.TryParse(p[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long type))
+			{
+				continue;
+			}
+			Point at = new Point(x, y);
+			PlanRoom room = Levels.First((PlanLevel l) => l.Id == level).Rooms.FirstOrDefault((PlanRoom r) => r.Loops.Count > 0 && Inside(r.Loops[0], at));
+			_plants.Add(new PlantPlan
+			{
+				Key = ++_plantKey,
+				LevelId = level,
+				RoomId = room?.Id ?? 0,
+				At = at,
+				Symbol = (_doc.GetElement(new ElementId(type)) as FamilySymbol) ?? NextPlantSymbol(),
+				Manual = p[4] == "1"
+			});
+		}
+	}
+
 	// Una pieza agregada a mano, otra vez en su lugar (se planifica en el tramo libre que la contiene)
 	private void AddManualAt(FaceState f, double u)
 	{
@@ -3088,6 +3559,7 @@ internal class RevitStudioHost : IStudioHost
 		_logoAutoOff = false;
 		_tvChoice.Clear();
 		_removeExisting.Clear();
+		_plants.Clear();
 		InTransaction(delegate
 		{
 			_uses.Keys.Where(IsTv).ToList().ForEach(PlanTv);
@@ -3105,6 +3577,7 @@ internal class RevitStudioHost : IStudioHost
 		int arts = 0;
 		int logos = 0;
 		int accents = 0;
+		int plants = 0;
 		List<FaceState> logoFaces = _faces.Where(IsLogo).ToList();
 		List<FaceState> accentFaces = _faces.Where(IsAccent).ToList();
 		// El logo del cliente: familia y material antes de la transacción, como Place Logo
@@ -3158,6 +3631,10 @@ internal class RevitStudioHost : IStudioHost
 				string label = (a.Face.RoomId != 0) ? NameOf(a.Face.RoomId) : PlaceArtworkCommand.WallLabel(a.Piece.Wall);
 				Try(label, () => a.Placer.PlacePiece(a.Piece, out var reason) ?? Fail(reason), ref arts);
 			}
+			foreach (PlantPlan p in _plants.Where((PlantPlan p) => p.Symbol != null && !skipped.Contains(p.Key)))
+			{
+				Try((p.RoomId != 0) ? NameOf(p.RoomId) : "Plant", () => PlacePlant(p), ref plants);
+			}
 			if (logo != null)
 			{
 				foreach (FaceState f in logoFaces)
@@ -3179,7 +3656,7 @@ internal class RevitStudioHost : IStudioHost
 		}
 		TaskDialog dialog = new TaskDialog("Room Studio")
 		{
-			MainInstruction = $"Placed {tvs} TV(s), {arts} artwork piece(s)" + ((logos > 0) ? $", {logos} logo(s)" : "") + ((accents > 0) ? $" and {accents} accent wall(s)." : ".") + ((removed > 0) ? $" Deleted {removed} existing piece(s)." : ""),
+			MainInstruction = $"Placed {tvs} TV(s), {arts} artwork piece(s)" + ((logos > 0) ? $", {logos} logo(s)" : "") + ((plants > 0) ? $", {plants} plant(s)" : "") + ((accents > 0) ? $" and {accents} accent wall(s)." : ".") + ((removed > 0) ? $" Deleted {removed} existing piece(s)." : ""),
 			MainContent = (notes.Count == 0) ? "Everything from the plan is in the model and selected, so you can review it." : $"{notes.Count} item(s) couldn't be placed (see details). The rest are selected.",
 			ExpandedContent = string.Join("\n", notes)
 		};

@@ -131,6 +131,9 @@ public class PlanMarker
 
 	// Ya está en el modelo (no lo planificó Room Studio). Skipped = se borra al colocar
 	public bool Existing;
+
+	// Una planta (un círculo en el piso, no una pieza en un muro)
+	public bool Plant;
 }
 
 public class PlanFace
@@ -175,6 +178,11 @@ public class PlanFace
 public class StudioRequest
 {
 	public Dictionary<long, RoomUse> Uses = new Dictionary<long, RoomUse>();
+
+	// Plantas: los tipos marcados, y si también van en oficinas cerradas
+	public List<long> PlantTypes = new List<long>();
+
+	public bool PlantsInOffices;
 
 	public bool DrywallOnly = true;
 
@@ -243,6 +251,18 @@ public interface IStudioHost
 	List<TypeItem> ArtTypes { get; }
 
 	List<TypeItem> TvTypes { get; }
+
+	List<TypeItem> PlantTypes { get; }
+
+	// Plantas: sugerir en las esquinas de los rooms que las llevan, borrar las sugeridas, o una donde se clicó
+	PreviewResult SuggestPlants();
+
+	PreviewResult ClearPlants();
+
+	PreviewResult AddPlant(long levelId, Point at);
+
+	// Otro orden al azar para repartir las piezas (y las plantas)
+	PreviewResult Reshuffle();
 
 	List<ArtCollection> Collections { get; }
 
@@ -352,6 +372,11 @@ public class PlanSnapshot
 
 	// Pieces already in the model that are marked to be deleted when placing
 	public List<long> RemoveExisting = new List<long>();
+
+	// Plants: "levelId|x|y|typeId|manual" (feet), and the random order used to share out the pieces
+	public List<string> Plants = new List<string>();
+
+	public int Seed;
 }
 
 public class StudioSettings
@@ -359,6 +384,10 @@ public class StudioSettings
 	public HashSet<long> ArtChecked = new HashSet<long>();
 
 	public HashSet<long> TvChecked = new HashSet<long>();
+
+	public HashSet<long> PlantChecked = new HashSet<long>();
+
+	public bool PlantsInOffices;
 
 	public Dictionary<long, RoomUse> Uses = new Dictionary<long, RoomUse>();
 

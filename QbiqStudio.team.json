@@ -49,6 +49,20 @@
     "artworkAmount": 3
   },
 
+  "plants": {
+    "_help": "familyWords: a family or type whose name has one of these is a plant (the Planting category always is). rooms: rooms whose name has one of these get plants (offices only when the project allows it). perRoom: how many plants by room area (m2). Plants go in the corners, cornerClearanceCm from each wall, at least doorClearanceCm from a door and minSpacingCm from each other.",
+    "familyWords": ["plant", "planter", "pot", "ficus", "monstera", "palm", "צמח", "עציץ"],
+    "rooms": ["meeting", "conference", "boardroom", "board room", "open space", "open office", "open plan", "workstation", "lounge", "comfort", "reception", "lobby", "waiting", "corridor", "hall", "kitchen", "pantry", "break", "ישיבות", "ישיבה", "מסדרון", "לובי", "קבלה", "מטבח"],
+    "perRoom": [
+      { "upToM2": 15, "count": 1 },
+      { "upToM2": 40, "count": 2 },
+      { "upToM2": 99999, "count": 3 }
+    ],
+    "cornerClearanceCm": 35,
+    "doorClearanceCm": 120,
+    "minSpacingCm": 150
+  },
+
   "roomNames": {
     "_help": "Words matched inside room names, in any letter case. Add Hebrew or client-specific names here.",
     "tvRooms": ["meeting", "conference", "boardroom", "board room", "ישיבות", "ישיבה"],

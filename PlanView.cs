@@ -120,6 +120,13 @@ public class PlanView : FrameworkElement
 
 	public event Action BackgroundClicked;
 
+	// En el paso de plantas un clic en el piso agrega una planta ahí (nivel, punto del modelo)
+	public event Action<long, Point> PointClicked;
+
+	public bool PlacingPoints { get; set; }
+
+	private static readonly Brush PlantFill = Freeze(new SolidColorBrush(Color.FromRgb(34, 139, 84)));
+
 	public PlanView()
 	{
 		ClipToBounds = true;
@@ -403,6 +410,10 @@ public class PlanView : FrameworkElement
 		{
 			return m.Skipped ? "Will be deleted when you place. Click to keep it." : "Already in the model. Click to delete it when you place.";
 		}
+		if (m.Plant)
+		{
+			return m.Manual ? "Added by you. Click to take it off." : (m.Skipped ? "Left out. Click to put it back." : "Suggested plant. Click to leave it out.");
+		}
 		if (m.Skipped)
 		{
 			return "Left out. Click to put it back.";
@@ -510,6 +521,19 @@ public class PlanView : FrameworkElement
 
 	private void DrawMarker(DrawingContext dc, PlanMarker m)
 	{
+		if (m.Plant)
+		{
+			Point pc = ToScreen(m.Center);
+			double r = Math.Max(5.0, m.Width * _scale / 2.0);
+			if (m.Skipped)
+			{
+				dc.DrawEllipse(Theme.Panel, m.Existing ? DeletePen : SkippedPen, pc, r, r);
+				return;
+			}
+			dc.DrawEllipse(m.Existing ? ExistingFill : PlantFill, new Pen((m == _hoverMarker) ? Theme.Ink : Theme.Panel, 1.2), pc, r, r);
+			dc.DrawEllipse(Theme.Panel, null, pc, r * 0.28, r * 0.28);
+			return;
+		}
 		bool tv = m.Use == RoomUse.Tv;
 		double depth = tv ? 7.0 : 5.0;
 		Vector along = m.Along;
@@ -624,6 +648,16 @@ public class PlanView : FrameworkElement
 		double bestD = 8.0;
 		foreach (PlanMarker m in _markers.Where((PlanMarker m) => m.LevelId == _level.Id))
 		{
+			if (m.Plant)
+			{
+				double dp = Math.Max(0.0, (screen - ToScreen(m.Center)).Length - Math.Max(5.0, m.Width * _scale / 2.0));
+				if (dp < bestD)
+				{
+					bestD = dp;
+					best = m;
+				}
+				continue;
+			}
 			Vector along = m.Along;
 			along.Normalize();
 			Point c = ToScreen(m.Center);
@@ -796,6 +830,11 @@ public class PlanView : FrameworkElement
 		if (marker != null)
 		{
 			MarkerClicked?.Invoke(marker);
+			return;
+		}
+		if (PlacingPoints && _level != null)
+		{
+			PointClicked?.Invoke(_level.Id, ToWorld(p));
 			return;
 		}
 		PlanFace face = FaceAt(p);
