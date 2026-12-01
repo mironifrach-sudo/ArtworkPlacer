@@ -317,6 +317,16 @@ internal class TvPlacer : WallFaces
 			{
 				xYZ += XYZ.BasisZ * (g.Level.ProjectElevation + _bottom.Value - box.Z0);
 			}
+			// Una TV sin anfitrión queda donde está su origen: se apoya la parte de atrás en la cara del muro,
+			// para que no flote delante ni se hunda en el muro (las basadas en cara ya quedan apoyadas)
+			if (spot.Symbol.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBased)
+			{
+				double gap = (side.Sign > 0) ? (side.V - box.V0) : (side.V - box.V1);
+				if (Math.Abs(gap) > Cm(0.5))
+				{
+					xYZ += _n * gap;
+				}
+			}
 			if (!xYZ.IsZeroLength())
 			{
 				ElementTransformUtils.MoveElement(_doc, familyInstance.Id, xYZ);

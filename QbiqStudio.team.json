@@ -13,11 +13,12 @@
   },
 
   "tv": {
-    "_help": "roomDepthFactor: a TV is used for rooms up to (its width x this number) deep. 4.5 = a 55-inch TV covers rooms up to about 5.6 m.",
+    "_help": "roomDepthFactor: a TV is used for rooms up to (its width x this number) deep. 4.5 = a 55-inch TV covers rooms up to about 5.6 m. drywallOnly: false lets a TV go on any solid wall (concrete, block, the inside of the facade); windows are always avoided.",
     "bottomHeightCm": 100,
     "clearanceCm": 30,
     "roomDepthFactor": 4.5,
-    "autoSize": true
+    "autoSize": true,
+    "drywallOnly": false
   },
 
   "logo": {

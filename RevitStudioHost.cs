@@ -1523,6 +1523,22 @@ internal class RevitStudioHost : IStudioHost
 		return ids.Select((long id) => _doc.GetElement(new ElementId(id)) as FamilySymbol).Where((FamilySymbol s) => s != null).ToList();
 	}
 
+	// Una TV puede ir en cualquier muro macizo: las ventanas del modelo son obstáculos que TvPlacer esquiva
+	// con su espacio libre, así que un muro exterior con ventanas en otro tramo no queda descartado entero.
+	// La regla de solo drywall es para el arte; para la TV la decide el equipo (tv.drywallOnly).
+	private bool TvAllowed(FaceState f)
+	{
+		if (f.Block != null && !f.Block.StartsWith("Window wall: nothing goes", StringComparison.Ordinal))
+		{
+			return false;
+		}
+		if (TeamSettings.Current.Tv.DrywallOnly && _req != null && _req.DrywallOnly && !f.Drywall && !f.Core)
+		{
+			return false;
+		}
+		return true;
+	}
+
 	private bool Allowed(FaceState f)
 	{
 		return Why(f) == null;
@@ -1760,7 +1776,7 @@ internal class RevitStudioHost : IStudioHost
 	private bool SpotAllowed(long roomId, TvSpot spot)
 	{
 		FaceState f = FaceOf(roomId, spot.Wall, spot.Sign);
-		if (spot.Symbol == null || f == null || !Allowed(f) || f.On)
+		if (spot.Symbol == null || f == null || !TvAllowed(f) || f.On)
 		{
 			return false;
 		}

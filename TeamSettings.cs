@@ -94,6 +94,7 @@ public class TeamSettings
 		s.Tv.ClearanceCm = tv.Num("clearanceCm", s.Tv.ClearanceCm);
 		s.Tv.RoomDepthFactor = tv.Num("roomDepthFactor", s.Tv.RoomDepthFactor);
 		s.Tv.AutoSize = tv.Bool("autoSize", s.Tv.AutoSize);
+		s.Tv.DrywallOnly = tv.Bool("drywallOnly", s.Tv.DrywallOnly);
 		Json logo = r.Obj("logo");
 		s.Logo.WidthCm = logo.Num("widthCm", s.Logo.WidthCm);
 		s.Logo.CenterHeightCm = logo.Num("centerHeightCm", s.Logo.CenterHeightCm);
@@ -295,6 +296,9 @@ public class TvRules
 	public double RoomDepthFactor = 4.5;
 
 	public bool AutoSize = true;
+
+	// false: a TV can go on any solid wall (concrete, block, the inside of the facade), not only drywall
+	public bool DrywallOnly;
 }
 
 public class LogoRules
