@@ -84,7 +84,7 @@ internal static class RoomScope
 {
 	private const double MinRun = 0.1;
 
-	private static readonly string[] DryWords = { "drywall", "dry wall", "gypsum", "gyp", "plasterboard", "plaster board", "gwb", "sheetrock", "gips", "גבס" };
+	private static string[] DryWords => RoomWords.Drywall;
 
 	public static List<RoomFace> Faces(Room room, SpatialElementBoundaryOptions options)
 	{

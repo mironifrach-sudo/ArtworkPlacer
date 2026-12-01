@@ -49,26 +49,30 @@ public class PlaceArtworkCommand : IExternalCommand
 
 	internal static void InitDefaults(Func<double, string> fmt)
 	{
+		// Los valores iniciales vienen de las reglas del equipo (QbiqStudio.team.json)
+		ArtworkRules team = TeamSettings.Current.Artwork;
 		if (_settings.HeightDefaults == null)
 		{
 			_settings.HeightDefaults = new string[3]
 			{
-				Cm(150.0),
-				Cm(110.0),
-				Cm(200.0)
+				Cm(team.CenterHeightCm),
+				Cm(team.BottomHeightCm),
+				Cm(team.TopHeightCm)
 			};
+			_settings.Align = team.Align;
+			_settings.MaxPerFaceText = team.MaxPerWall.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 		if (_settings.HeightText == null)
 		{
-			_settings.HeightText = _settings.HeightDefaults[0];
+			_settings.HeightText = Cm(team.HeightCm(team.Align));
 		}
 		if (_settings.ClearText == null)
 		{
-			_settings.ClearText = Cm(30.0);
+			_settings.ClearText = Cm(team.ClearanceCm);
 		}
 		if (_settings.GapText == null)
 		{
-			_settings.GapText = Cm(60.0);
+			_settings.GapText = Cm(team.GapCm);
 		}
 		string Cm(double cm)
 		{

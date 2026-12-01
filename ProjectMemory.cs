@@ -1,0 +1,249 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Web.Script.Serialization;
+
+namespace ArtworkPlacer;
+
+// What one project chose in Room Studio (not the team rules). Saved inside the RVT by ProjectStore,
+// so it travels with the model: whoever opens the project next gets the same setup.
+public class ProjectMemory
+{
+	public const int CurrentVersion = 1;
+
+	public string DesignJson;
+
+	public string Client;
+
+	public string Collection;
+
+	public string LogoImage;
+
+	public bool DrywallOnly;
+
+	public bool ArtInOffices;
+
+	public bool PlaceLogo;
+
+	public bool AccentOnTv;
+
+	public AccentMode AccentMode;
+
+	public string AccentMaterial;
+
+	public string AccentWallType;
+
+	public int Amount;
+
+	public Dictionary<long, RoomUse> Uses = new Dictionary<long, RoomUse>();
+
+	public Dictionary<long, string> RoomCollections = new Dictionary<long, string>();
+
+	public Dictionary<long, ArtZone> RoomZones = new Dictionary<long, ArtZone>();
+
+	public HashSet<long> ArtChecked = new HashSet<long>();
+
+	public HashSet<long> TvChecked = new HashSet<long>();
+
+	// Keys present in the stored JSON: only those overwrite the team defaults when loading
+	private readonly HashSet<string> _present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+	public static ProjectMemory From(StudioSettings s)
+	{
+		return new ProjectMemory
+		{
+			DesignJson = s.DesignJson,
+			Client = s.Client,
+			Collection = s.Collection,
+			LogoImage = s.LogoImage,
+			DrywallOnly = s.DrywallOnly,
+			ArtInOffices = s.ArtInOffices,
+			PlaceLogo = s.PlaceLogo,
+			AccentOnTv = s.AccentOnTv,
+			AccentMode = s.AccentMode,
+			AccentMaterial = s.AccentMaterial,
+			AccentWallType = s.AccentWallType,
+			Amount = s.Amount,
+			Uses = new Dictionary<long, RoomUse>(s.Uses),
+			RoomCollections = new Dictionary<long, string>(s.RoomCollections),
+			RoomZones = new Dictionary<long, ArtZone>(s.RoomZones),
+			ArtChecked = new HashSet<long>(s.ArtChecked),
+			TvChecked = new HashSet<long>(s.TvChecked)
+		};
+	}
+
+	public void ApplyTo(StudioSettings s)
+	{
+		if (Has("designJson")) s.DesignJson = DesignJson;
+		if (Has("client")) s.Client = Client;
+		if (Has("collection")) s.Collection = Collection;
+		if (Has("logoImage")) s.LogoImage = LogoImage;
+		if (Has("drywallOnly")) s.DrywallOnly = DrywallOnly;
+		if (Has("artInOffices")) s.ArtInOffices = ArtInOffices;
+		if (Has("placeLogo")) s.PlaceLogo = PlaceLogo;
+		if (Has("accentOnTv")) s.AccentOnTv = AccentOnTv;
+		if (Has("accentMode")) s.AccentMode = AccentMode;
+		if (Has("accentMaterial")) s.AccentMaterial = AccentMaterial;
+		if (Has("accentWallType")) s.AccentWallType = AccentWallType;
+		if (Has("amount")) s.Amount = Math.Max(1, Math.Min(5, Amount));
+		if (Has("uses")) s.Uses = new Dictionary<long, RoomUse>(Uses);
+		if (Has("roomCollections")) s.RoomCollections = new Dictionary<long, string>(RoomCollections);
+		if (Has("roomZones")) s.RoomZones = new Dictionary<long, ArtZone>(RoomZones);
+		if (Has("artChecked")) s.ArtChecked = new HashSet<long>(ArtChecked);
+		if (Has("tvChecked")) s.TvChecked = new HashSet<long>(TvChecked);
+	}
+
+	private bool Has(string key)
+	{
+		return _present.Contains(key);
+	}
+
+	public string ToJson()
+	{
+		// Orden fijo de claves: el mismo contenido da siempre el mismo texto (así se sabe si cambió algo)
+		Dictionary<string, object> d = new Dictionary<string, object>
+		{
+			["version"] = CurrentVersion,
+			["designJson"] = DesignJson,
+			["client"] = Client,
+			["collection"] = Collection,
+			["logoImage"] = LogoImage,
+			["drywallOnly"] = DrywallOnly,
+			["artInOffices"] = ArtInOffices,
+			["placeLogo"] = PlaceLogo,
+			["accentOnTv"] = AccentOnTv,
+			["accentMode"] = AccentMode.ToString(),
+			["accentMaterial"] = AccentMaterial,
+			["accentWallType"] = AccentWallType,
+			["amount"] = Amount,
+			["uses"] = Uses.OrderBy((KeyValuePair<long, RoomUse> kv) => kv.Key).ToDictionary((KeyValuePair<long, RoomUse> kv) => Key(kv.Key), (KeyValuePair<long, RoomUse> kv) => (object)kv.Value.ToString()),
+			["roomCollections"] = RoomCollections.OrderBy((KeyValuePair<long, string> kv) => kv.Key).ToDictionary((KeyValuePair<long, string> kv) => Key(kv.Key), (KeyValuePair<long, string> kv) => (object)kv.Value),
+			["roomZones"] = RoomZones.OrderBy((KeyValuePair<long, ArtZone> kv) => kv.Key).ToDictionary((KeyValuePair<long, ArtZone> kv) => Key(kv.Key), (KeyValuePair<long, ArtZone> kv) => (object)kv.Value.ToString()),
+			["artChecked"] = ArtChecked.OrderBy((long id) => id).ToArray(),
+			["tvChecked"] = TvChecked.OrderBy((long id) => id).ToArray()
+		};
+		return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(d);
+	}
+
+	// null si no hay nada guardado o si no se puede leer (entonces se usan los defaults del equipo)
+	public static ProjectMemory FromJson(string json)
+	{
+		if (string.IsNullOrWhiteSpace(json))
+		{
+			return null;
+		}
+		try
+		{
+			JavaScriptSerializer js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+			if (!(js.DeserializeObject(json) is Dictionary<string, object> d))
+			{
+				return null;
+			}
+			ProjectMemory m = new ProjectMemory();
+			foreach (string key in d.Keys)
+			{
+				m._present.Add(key);
+			}
+			m.DesignJson = Str(d, "designJson");
+			m.Client = Str(d, "client");
+			m.Collection = Str(d, "collection");
+			m.LogoImage = Str(d, "logoImage");
+			m.DrywallOnly = Get(d, "drywallOnly") is bool dry && dry;
+			m.ArtInOffices = Get(d, "artInOffices") is bool off && off;
+			m.PlaceLogo = Get(d, "placeLogo") is bool logo && logo;
+			m.AccentOnTv = Get(d, "accentOnTv") is bool acc && acc;
+			if (!Enum.TryParse(Str(d, "accentMode") ?? "", out m.AccentMode))
+			{
+				m._present.Remove("accentMode");
+			}
+			m.AccentMaterial = Str(d, "accentMaterial");
+			m.AccentWallType = Str(d, "accentWallType");
+			object amount = Get(d, "amount");
+			if (amount is int || amount is long || amount is decimal || amount is double)
+			{
+				m.Amount = Convert.ToInt32(amount, CultureInfo.InvariantCulture);
+			}
+			else
+			{
+				m._present.Remove("amount");
+			}
+			m.Uses = Map(d, "uses", (object v) => (v is string s && Enum.TryParse(s, out RoomUse u)) ? new RoomUse?(u) : null);
+			m.RoomCollections = Map(d, "roomCollections", (object v) => v as string);
+			m.RoomZones = Map(d, "roomZones", (object v) => (v is string s && Enum.TryParse(s, out ArtZone z)) ? new ArtZone?(z) : null);
+			m.ArtChecked = Ids(d, "artChecked");
+			m.TvChecked = Ids(d, "tvChecked");
+			return m;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private static string Key(long id)
+	{
+		return id.ToString(CultureInfo.InvariantCulture);
+	}
+
+	private static object Get(Dictionary<string, object> d, string key)
+	{
+		return d.TryGetValue(key, out object v) ? v : null;
+	}
+
+	private static string Str(Dictionary<string, object> d, string key)
+	{
+		return Get(d, key) as string;
+	}
+
+	private static Dictionary<long, T> Map<T>(Dictionary<string, object> d, string key, Func<object, T?> convert) where T : struct
+	{
+		Dictionary<long, T> result = new Dictionary<long, T>();
+		if (Get(d, key) is Dictionary<string, object> map)
+		{
+			foreach (KeyValuePair<string, object> kv in map)
+			{
+				T? value = convert(kv.Value);
+				if (value.HasValue && long.TryParse(kv.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out long id))
+				{
+					result[id] = value.Value;
+				}
+			}
+		}
+		return result;
+	}
+
+	private static Dictionary<long, string> Map(Dictionary<string, object> d, string key, Func<object, string> convert)
+	{
+		Dictionary<long, string> result = new Dictionary<long, string>();
+		if (Get(d, key) is Dictionary<string, object> map)
+		{
+			foreach (KeyValuePair<string, object> kv in map)
+			{
+				string value = convert(kv.Value);
+				if (value != null && long.TryParse(kv.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out long id))
+				{
+					result[id] = value;
+				}
+			}
+		}
+		return result;
+	}
+
+	private static HashSet<long> Ids(Dictionary<string, object> d, string key)
+	{
+		HashSet<long> result = new HashSet<long>();
+		if (Get(d, key) is IEnumerable list && !(list is string))
+		{
+			foreach (object v in list)
+			{
+				if (v is int || v is long || v is decimal || v is double)
+				{
+					result.Add(Convert.ToInt64(v, CultureInfo.InvariantCulture));
+				}
+			}
+		}
+		return result;
+	}
+}

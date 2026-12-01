@@ -42,13 +42,13 @@ internal static class ClientBoards
 		public ArtZone Zone;
 	}
 
-	private static readonly string[] ReceptionWords = { "reception", "lobby", "entrance", "entry", "welcome", "front desk", "קבלה", "לובי" };
+	private static string[] ReceptionWords => RoomWords.Reception;
 
-	private static readonly string[] MeetingWords = { "meeting", "conference", "boardroom", "board room", "lounge", "club", "comfort", "collaboration", "ישיבות" };
+	private static string[] MeetingWords => RoomWords.ZoneMeeting;
 
-	private static readonly string[] KitchenWords = { "kitchen", "pantry", "cafe", "café", "canteen", "coffee", "break", "מטבח" };
+	private static string[] KitchenWords => RoomWords.ZoneKitchen;
 
-	private static readonly string[] GeneralWords = { "general", "corridor", "hall", "open space", "open office", "open plan", "workstation", "work station", "desk", "circulation", "מסדרון" };
+	private static string[] GeneralWords => RoomWords.ZoneGeneral;
 
 	// Zona de un texto o del nombre de un room. Reception y Meeting antes que General: "Lounge hall" es lounge
 	public static ArtZone ZoneOf(string text)

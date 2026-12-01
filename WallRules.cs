@@ -16,18 +16,19 @@ internal class WallInfo
 
 internal static class WallRules
 {
-	public static readonly double CoreWidth = UnitUtils.ConvertToInternalUnits(18.0, UnitTypeId.Centimeters);
+	// Muros de núcleo: grosor mínimo de las reglas del equipo (walls.coreMinThicknessCm)
+	public static double CoreWidth => UnitUtils.ConvertToInternalUnits(TeamSettings.Current.Walls.CoreMinThicknessCm, UnitTypeId.Centimeters);
 
 	// Salas de servicio: palabras completas o abreviadas (STOR., CLEA., IT, WC…) comparadas por palabra
-	private static readonly string[] ServiceExact = { "it", "ict", "wc", "idf", "mdf", "ups", "jan", "str", "elec", "mech", "comms", "tel", "telecom" };
+	private static string[] ServiceExact => RoomWords.ServiceWords;
 
-	private static readonly string[] ServiceStems = { "toilet", "restroom", "bath", "showe", "lavat", "stor", "clea", "janit", "server", "servic", "electr", "mechan", "shaft", "riser", "stair", "elevat", "lift", "phone", "booth", "archiv", "utilit", "plant", "locker" };
+	private static string[] ServiceStems => RoomWords.ServiceStarts;
 
-	private static readonly string[] ServiceHebrew = { "שירותים", "מחסן", "מדרגות", "מעלית" };
+	private static string[] ServiceHebrew => RoomWords.ServiceAnywhere;
 
-	private static readonly string[] OfficeWords = { "office", "private", "manager", "director", "ceo", "cfo", "משרד" };
+	private static string[] OfficeWords => RoomWords.PrivateOffices;
 
-	private static readonly string[] SharedWords = { "open", "workstation", "work station", "desk", "lounge", "reception", "lobby", "corridor", "hall", "kitchen", "pantry" };
+	private static string[] SharedWords => RoomWords.SharedSpaces;
 
 	// Muro de ventanas = exterior con ventanas, o con ventanas/vidrio en más de la mitad de su largo.
 	// Un muro interior con una ventana chica sigue sirviendo: la ventana solo es un obstáculo.

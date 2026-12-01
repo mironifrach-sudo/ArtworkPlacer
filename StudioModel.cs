@@ -340,5 +340,6 @@ public class StudioSettings
 
 	public Dictionary<long, ArtZone> RoomZones = new Dictionary<long, ArtZone>();
 
-	public Dictionary<string, string> Layouts = new Dictionary<string, string>();
+	// El JSON del diseño de este proyecto (se guarda en el RVT con el resto de la memoria del proyecto)
+	public string DesignJson;
 }

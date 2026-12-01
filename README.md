@@ -56,9 +56,23 @@ Every TV it places gets `TvPlacer` in **Comments**. Rooms that already have a TV
 
 ---
 
+## Team rules and project memory
+
+Settings come from three places, each one overriding the one before:
+
+1. **Built-in defaults** in the code. Used only if the team file is missing or broken.
+2. **Team rules**: `QbiqStudio.team.json`, installed next to the DLL. Artwork heights, clearance, gap, pieces per wall, TV height and sizing, logo size, core wall thickness, drywall words and all the room-name lists (meeting rooms, offices, service rooms, client board zones). In Room Studio these fields are shown but locked, so every project looks the same.
+3. **Project memory**, saved inside the RVT: the design JSON, client, collection, what each room gets, checked types, logo image, accent walls, the artwork amount, and the per-project switches (drywall only, artwork in offices, logo, accent behind the TV). Whoever opens the project next gets the same setup. `projectDefaults` in the team file is only how a new project starts.
+
+**To change a team rule:** edit `QbiqStudio.team.json` in the repo (lengths in cm; the `_help` lines explain each group), open a pull request, and publish a new release. Everyone gets it by running the new `Install.bat`. If the file can't be read, Room Studio says so once and uses the built-in defaults.
+
+Saving the project memory adds one step to the Undo list ("Room Studio: remember project choices"), only when something changed.
+
+---
+
 ## Installation
 
-You need the install package (a folder with `Install.bat`, `ArtworkPlacer.dll`, `ArtworkPlacer.addin` and the button icons).
+You need the install package (a folder with `Install.bat`, `ArtworkPlacer.dll`, `ArtworkPlacer.addin`, `QbiqStudio.team.json` and the button icons).
 
 1. **Close Revit**
 2. If you got the package as a `.zip`, extract it first (right-click → **Extract All**)
@@ -71,7 +85,7 @@ You need the install package (a folder with `Install.bat`, `ArtworkPlacer.dll`, 
 <summary>Manual install (without Install.bat)</summary>
 
 1. Close Revit
-2. Copy `ArtworkPlacer.dll`, `ArtworkPlacer.addin` and the `.png` icons to `%APPDATA%\Autodesk\Revit\Addins\2024` (paste that path in the Windows Explorer address bar)
+2. Copy `ArtworkPlacer.dll`, `ArtworkPlacer.addin`, `QbiqStudio.team.json` and the `.png` icons to `%APPDATA%\Autodesk\Revit\Addins\2024` (paste that path in the Windows Explorer address bar)
 3. Right-click `ArtworkPlacer.dll` → **Properties** → check **Unblock** → **OK**
 4. Open Revit
 

@@ -12,7 +12,7 @@ if not errorlevel 1 (
   exit /b 1
 )
 
-for %%F in (ArtworkPlacer.dll ArtworkPlacer.addin ArtworkPlacer.png AlignHeights.png TvPlacer.png RoomStudio.png LogoPlacer.png) do (
+for %%F in (ArtworkPlacer.dll ArtworkPlacer.addin ArtworkPlacer.png AlignHeights.png TvPlacer.png RoomStudio.png LogoPlacer.png QbiqStudio.team.json) do (
   if exist "%DEST%\%%F" del /F /Q "%DEST%\%%F"
 )
 

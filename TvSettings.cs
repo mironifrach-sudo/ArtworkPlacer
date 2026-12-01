@@ -6,9 +6,9 @@ public class TvSettings
 {
 	public string Filter = "tv";
 
-	public bool AutoSize = true;
+	public string FactorText = TeamSettings.Current.Tv.RoomDepthFactor.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-	public string FactorText = "4.5";
+	public bool AutoSize = TeamSettings.Current.Tv.AutoSize;
 
 	public bool UseBottom = true;
 

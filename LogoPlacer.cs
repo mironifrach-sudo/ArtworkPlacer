@@ -47,7 +47,7 @@ internal class LogoPlacer : WallFaces
 {
 	public const string GuideStyle = "Qbiq Logo Guide";
 
-	private static readonly string[] ReceptionWords = { "reception", "lobby", "entrance", "entry", "welcome", "front desk", "קבלה", "לובי" };
+	private static string[] ReceptionWords => RoomWords.Reception;
 
 	private static readonly Regex ImagePath = new Regex("[A-Za-z]:\\\\[^\"<>|*?\\r\\n]+?\\.(png|jpe?g|bmp|tiff?)", RegexOptions.IgnoreCase);
 

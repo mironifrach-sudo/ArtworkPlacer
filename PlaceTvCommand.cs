@@ -37,11 +37,11 @@ public class PlaceTvCommand : IExternalCommand
 		Func<string, double?> parseLength = (string s) => (!UnitFormatUtils.TryParse(units, SpecTypeId.Length, s, out var value)) ? ((double?)null) : new double?(value);
 		if (_settings.BottomText == null)
 		{
-			_settings.BottomText = Fmt(UnitUtils.ConvertToInternalUnits(100.0, UnitTypeId.Centimeters));
+			_settings.BottomText = Fmt(UnitUtils.ConvertToInternalUnits(TeamSettings.Current.Tv.BottomHeightCm, UnitTypeId.Centimeters));
 		}
 		if (_settings.ClearText == null)
 		{
-			_settings.ClearText = Fmt(UnitUtils.ConvertToInternalUnits(30.0, UnitTypeId.Centimeters));
+			_settings.ClearText = Fmt(UnitUtils.ConvertToInternalUnits(TeamSettings.Current.Tv.ClearanceCm, UnitTypeId.Centimeters));
 		}
 		Func<FamilySymbol, bool> isDefault = (FamilySymbol s) => LooksLikeTv(s.FamilyName);
 		Func<string[], Tuple<List<TypeItem>, HashSet<long>>> loadRfa = (string[] paths) =>

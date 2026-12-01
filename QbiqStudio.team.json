@@ -1,0 +1,60 @@
+{
+  "_about": "Qbiq Studio team rules: the same for every project and every team member. Lengths are in centimeters. Change this file through Git (pull request), then publish a new release so everyone gets it with Install.bat.",
+
+  "artwork": {
+    "_help": "align: Center, Bottom, Top or FamilyDefault. The height used is the one that matches align.",
+    "align": "Center",
+    "centerHeightCm": 150,
+    "bottomHeightCm": 110,
+    "topHeightCm": 200,
+    "clearanceCm": 30,
+    "gapCm": 60,
+    "maxPerWall": 2
+  },
+
+  "tv": {
+    "_help": "roomDepthFactor: a TV is used for rooms up to (its width x this number) deep. 4.5 = a 55-inch TV covers rooms up to about 5.6 m.",
+    "bottomHeightCm": 100,
+    "clearanceCm": 30,
+    "roomDepthFactor": 4.5,
+    "autoSize": true
+  },
+
+  "logo": {
+    "widthCm": 120,
+    "centerHeightCm": 150
+  },
+
+  "walls": {
+    "_help": "coreMinThicknessCm: interior walls at least this thick count as core walls and can hold artwork even if they aren't drywall. drywallWords: a wall face counts as drywall when its finish or wall type name contains one of these.",
+    "coreMinThicknessCm": 18,
+    "drywallWords": ["drywall", "dry wall", "gypsum", "gyp", "plasterboard", "plaster board", "gwb", "sheetrock", "gips", "גבס"]
+  },
+
+  "projectDefaults": {
+    "_help": "How a new project starts. Each project can change these in Room Studio, and the choice is saved inside the RVT.",
+    "drywallOnly": true,
+    "allowArtInOffices": false,
+    "placeLogo": true,
+    "accentBehindTv": true,
+    "artworkAmount": 3
+  },
+
+  "roomNames": {
+    "_help": "Words matched inside room names, in any letter case. Add Hebrew or client-specific names here.",
+    "tvRooms": ["meeting", "conference", "boardroom", "board room", "ישיבות", "ישיבה"],
+    "openSpaces": ["corridor", "hall", "lobby", "reception", "lounge", "waiting", "open space", "מסדרון", "לובי", "קבלה"],
+    "privateOffices": ["office", "private", "manager", "director", "ceo", "cfo", "משרד"],
+    "sharedSpaces": ["open", "workstation", "work station", "desk", "lounge", "reception", "lobby", "corridor", "hall", "kitchen", "pantry"],
+    "serviceAnywhere": ["שירותים", "מחסן", "מדרגות", "מעלית"],
+    "serviceWords": ["it", "ict", "wc", "idf", "mdf", "ups", "jan", "str", "elec", "mech", "comms", "tel", "telecom"],
+    "serviceStarts": ["toilet", "restroom", "bath", "showe", "lavat", "stor", "clea", "janit", "server", "servic", "electr", "mechan", "shaft", "riser", "stair", "elevat", "lift", "phone", "booth", "archiv", "utilit", "plant", "locker"],
+    "zones": {
+      "_help": "Client boards (IWG HQ, Regus, Signature...): which board zone each room uses. reception is also where Place Logo looks.",
+      "general": ["general", "corridor", "hall", "open space", "open office", "open plan", "workstation", "work station", "desk", "circulation", "מסדרון"],
+      "kitchen": ["kitchen", "pantry", "cafe", "café", "canteen", "coffee", "break", "מטבח"],
+      "meeting": ["meeting", "conference", "boardroom", "board room", "lounge", "club", "comfort", "collaboration", "ישיבות", "ישיבה"],
+      "reception": ["reception", "lobby", "entrance", "entry", "welcome", "front desk", "קבלה", "לובי"]
+    }
+  }
+}

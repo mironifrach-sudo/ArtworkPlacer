@@ -31,8 +31,8 @@ public class LogoCommand : IExternalCommand
 		Func<string, double?> parse = (string s) => UnitFormatUtils.TryParse(units, SpecTypeId.Length, s ?? "", out var v) ? new double?(v) : null;
 		string Fmt(double feet) => UnitFormatUtils.Format(units, SpecTypeId.Length, feet, forEditing: false);
 		string Cm(double cm) => Fmt(UnitUtils.ConvertToInternalUnits(cm, UnitTypeId.Centimeters));
-		_widthText = _widthText ?? Cm(120.0);
-		_heightText = _heightText ?? Cm(150.0);
+		_widthText = _widthText ?? Cm(TeamSettings.Current.Logo.WidthCm);
+		_heightText = _heightText ?? Cm(TeamSettings.Current.Logo.CenterHeightCm);
 
 		List<Wall> walls = uidoc.Selection.GetElementIds().Select((ElementId id) => doc.GetElement(id)).OfType<Wall>().ToList();
 		List<Room> receptions = (from Room r in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType()

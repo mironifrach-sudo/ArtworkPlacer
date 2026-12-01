@@ -13,7 +13,10 @@ namespace ArtworkPlacer;
 
 public class StudioWindow : Window
 {
-	private static readonly string[] MeetingWords = { "meeting", "conference", "boardroom", "board room", "ישיבות", "ישיבה" };
+	// Rooms que arrancan con TV: lista del equipo (QbiqStudio.team.json, roomNames.tvRooms)
+	private static string[] MeetingWords => RoomWords.TvRooms;
+
+	private const string TeamRuleTip = "Team rule: the same for every project. It's set in " + TeamSettings.FileName + ", next to the add-in.";
 
 	private readonly IStudioHost _host;
 
@@ -319,6 +322,18 @@ public class StudioWindow : Window
 		_actionBar.Background = Theme.Panel;
 		_actionBar.BorderBrush = Theme.Line;
 		PreviewKeyDown += OnKey;
+		LockTeamRules();
+	}
+
+	// Las reglas del equipo se muestran pero no se editan: todos los proyectos se ven igual
+	private void LockTeamRules()
+	{
+		foreach (Control c in new Control[] { _alignBox, _heightBox, _clearBox, _maxBox, _gapBox, _tvBottomBox, _autoSize })
+		{
+			c.IsEnabled = false;
+			c.ToolTip = TeamRuleTip;
+			ToolTipService.SetShowOnDisabled(c, true);
+		}
 	}
 
 	// Elegir una sección Artwork_* marca exactamente sus tipos, como en Place Artwork
@@ -481,11 +496,13 @@ public class StudioWindow : Window
 		stack.Children.Add(Field("Clear of doors and corners", _clearBox));
 		stack.Children.Add(Field("Pieces per wall, max", Pair(_maxBox, null)));
 		stack.Children.Add(Field("Gap between pieces", _gapBox));
+		stack.Children.Add(SmallNote("Height, clearance and spacing are team rules, the same in every project."));
 		stack.Children.Add(Section("TV"));
 		stack.Children.Add(TypeBox(_tvList));
 		stack.Children.Add(Field("Bottom edge height", _tvBottomBox));
 		_autoSize.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
 		stack.Children.Add(_autoSize);
+		stack.Children.Add(SmallNote("TV height and sizing are team rules."));
 		// Logo: el muro de la entrada (con JSON), más los que se marquen; la imagen se puede elegir después
 		stack.Children.Add(SectionTitle("Logo"));
 		if (_host.HasLogoWall)

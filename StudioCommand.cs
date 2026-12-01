@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
@@ -9,7 +11,13 @@ namespace ArtworkPlacer;
 [Transaction(TransactionMode.Manual)]
 public class StudioCommand : IExternalCommand
 {
-	private static readonly StudioSettings _settings = new StudioSettings();
+	// Lo elegido en cada proyecto mientras Revit está abierto (también se guarda en el RVT)
+	private static readonly Dictionary<string, StudioSettings> _projects = new Dictionary<string, StudioSettings>();
+
+	// El último JSON escrito en (o leído de) cada RVT: si no cambió nada, no se toca el modelo
+	private static readonly Dictionary<string, string> _stored = new Dictionary<string, string>();
+
+	private static bool _teamWarned;
 
 	public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
 	{
@@ -19,69 +27,143 @@ public class StudioCommand : IExternalCommand
 			TaskDialog.Show("Room Studio", "Open a project (not a family) to use Room Studio.");
 			return Result.Cancelled;
 		}
-		// El JSON del diseño se recuerda por proyecto mientras Revit esté abierto
-		string docKey = DocKey(uidoc.Document);
+		Document doc = uidoc.Document;
+		WarnIfTeamRulesBroken();
+		string docKey = DocKey(doc);
+		StudioSettings settings = SettingsFor(doc);
 		DesignLayout layout = null;
-		if (_settings.Layouts.TryGetValue(docKey, out var remembered) && File.Exists(remembered))
+		if (settings.DesignJson != null && File.Exists(settings.DesignJson))
 		{
-			layout = TryRead(remembered);
+			layout = TryRead(settings.DesignJson);
 		}
-		// Cargar o quitar el JSON vuelve a armar el plano: se reabre la ventana con los rooms nuevos
-		while (true)
+		try
 		{
-			RevitStudioHost host = new RevitStudioHost(uidoc, commandData.Application.Application.VersionNumber, layout);
-			if (host.Levels.Count == 0)
+			// Cargar o quitar el JSON vuelve a armar el plano: se reabre la ventana con los rooms nuevos
+			while (true)
 			{
-				TaskDialog.Show("Room Studio", "This model has no walls or rooms to plan on.");
-				return Result.Cancelled;
-			}
-			_settings.HeightText = _settings.HeightText ?? host.Cm(150.0);
-			_settings.ClearText = _settings.ClearText ?? host.Cm(30.0);
-			_settings.GapText = _settings.GapText ?? host.Cm(60.0);
-			_settings.TvBottomText = _settings.TvBottomText ?? host.Cm(100.0);
-			StudioWindow window = new StudioWindow(host, _settings);
-			// Ventana hija de Revit: flota delante del modelo y se centra sobre él
-			new System.Windows.Interop.WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
-			window.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner;
-			bool? result = window.ShowDialog();
-			// Place Logo usa el muro que se ve desde la entrada principal del JSON
-			if (host.LogoTarget != null)
-			{
-				DesignMemory.LogoWalls[docKey] = host.LogoTarget;
-			}
-			else
-			{
-				DesignMemory.LogoWalls.Remove(docKey);
-			}
-			if (window.RequestedLayout != null)
-			{
-				DesignLayout read = TryRead(window.RequestedLayout);
-				if (read != null)
+				RevitStudioHost host = new RevitStudioHost(uidoc, commandData.Application.Application.VersionNumber, layout);
+				if (host.Levels.Count == 0)
 				{
-					layout = read;
-					_settings.Layouts[docKey] = window.RequestedLayout;
+					TaskDialog.Show("Room Studio", "This model has no walls or rooms to plan on.");
+					return Result.Cancelled;
 				}
-				continue;
+				ApplyTeamRules(settings, host);
+				StudioWindow window = new StudioWindow(host, settings);
+				// Ventana hija de Revit: flota delante del modelo y se centra sobre él
+				new System.Windows.Interop.WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
+				window.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner;
+				bool? result = window.ShowDialog();
+				// Place Logo usa el muro que se ve desde la entrada principal del JSON
+				if (host.LogoTarget != null)
+				{
+					DesignMemory.LogoWalls[docKey] = host.LogoTarget;
+				}
+				else
+				{
+					DesignMemory.LogoWalls.Remove(docKey);
+				}
+				if (window.RequestedLayout != null)
+				{
+					DesignLayout read = TryRead(window.RequestedLayout);
+					if (read != null)
+					{
+						layout = read;
+						settings.DesignJson = window.RequestedLayout;
+					}
+					continue;
+				}
+				if (window.RequestedRevitRooms)
+				{
+					layout = null;
+					settings.DesignJson = null;
+					continue;
+				}
+				if (result != true)
+				{
+					return Result.Cancelled;
+				}
+				host.Place(window.Skipped);
+				return Result.Succeeded;
 			}
-			if (window.RequestedRevitRooms)
-			{
-				layout = null;
-				_settings.Layouts.Remove(docKey);
-				continue;
-			}
-			if (result != true)
-			{
-				return Result.Cancelled;
-			}
-			host.Place(window.Skipped);
-			return Result.Succeeded;
 		}
+		finally
+		{
+			Remember(doc, settings);
+		}
+	}
+
+	// Primera vez en esta sesión: defaults del equipo, encima lo que el proyecto guardó en el RVT
+	private static StudioSettings SettingsFor(Document doc)
+	{
+		string docKey = DocKey(doc);
+		if (_projects.TryGetValue(docKey, out StudioSettings settings))
+		{
+			return settings;
+		}
+		ProjectDefaults defaults = TeamSettings.Current.Defaults;
+		settings = new StudioSettings
+		{
+			DrywallOnly = defaults.DrywallOnly,
+			ArtInOffices = defaults.AllowArtInOffices,
+			PlaceLogo = defaults.PlaceLogo,
+			AccentOnTv = defaults.AccentBehindTv,
+			Amount = defaults.ArtworkAmount
+		};
+		string stored = ProjectStore.Read(doc);
+		_stored[docKey] = stored;
+		ProjectMemory.FromJson(stored)?.ApplyTo(settings);
+		_projects[docKey] = settings;
+		return settings;
+	}
+
+	// Las reglas del equipo se aplican en cada apertura: en Room Studio se ven pero no se editan
+	private static void ApplyTeamRules(StudioSettings settings, RevitStudioHost host)
+	{
+		TeamSettings team = TeamSettings.Current;
+		settings.Align = team.Artwork.Align;
+		settings.HeightText = host.Cm(team.Artwork.HeightCm(team.Artwork.Align));
+		settings.ClearText = host.Cm(team.Artwork.ClearanceCm);
+		settings.GapText = host.Cm(team.Artwork.GapCm);
+		settings.MaxText = team.Artwork.MaxPerWall.ToString(CultureInfo.InvariantCulture);
+		settings.TvBottomText = host.Cm(team.Tv.BottomHeightCm);
+		settings.TvAutoSize = team.Tv.AutoSize;
+	}
+
+	// Guarda en el RVT solo si algo cambió; si el modelo no se puede modificar, queda en la sesión
+	private static void Remember(Document doc, StudioSettings settings)
+	{
+		if (!doc.IsValidObject)
+		{
+			return;
+		}
+		string docKey = DocKey(doc);
+		string json = ProjectMemory.From(settings).ToJson();
+		if (_stored.TryGetValue(docKey, out string old) && old == json)
+		{
+			return;
+		}
+		if (ProjectStore.Write(doc, json, out _))
+		{
+			_stored[docKey] = json;
+		}
+	}
+
+	private static void WarnIfTeamRulesBroken()
+	{
+		_ = TeamSettings.Current;
+		if (_teamWarned || TeamSettings.LoadError == null)
+		{
+			return;
+		}
+		_teamWarned = true;
+		TaskDialog.Show("Room Studio", "The team rules file couldn't be read, so Room Studio is using its built-in defaults.\n\n" + TeamSettings.FilePath + "\n" + TeamSettings.LoadError + "\n\nAsk whoever maintains " + TeamSettings.FileName + " to fix it, or reinstall the add-in.");
 	}
 
 	// El JSON del diseño que Room Studio usó en este proyecto (null si ninguno)
 	internal static DesignLayout RememberedLayout(Document doc)
 	{
-		return (_settings.Layouts.TryGetValue(DocKey(doc), out var path) && File.Exists(path)) ? TryRead(path) : null;
+		string path = SettingsFor(doc).DesignJson;
+		return (path != null && File.Exists(path)) ? TryRead(path) : null;
 	}
 
 	public static string DocKey(Document doc)

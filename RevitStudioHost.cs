@@ -59,7 +59,7 @@ internal class RevitStudioHost : IStudioHost
 
 	private const double MinFreeFace = 2.0;
 
-	private static readonly string[] OpenWords = { "corridor", "hall", "lobby", "reception", "lounge", "waiting", "open space", "מסדרון", "לובי", "קבלה" };
+	private static string[] OpenWords => RoomWords.OpenSpaces;
 
 	private readonly UIDocument _uidoc;
 
@@ -1690,7 +1690,7 @@ internal class RevitStudioHost : IStudioHost
 		}
 		_tvSymbols = Symbols(req.TvTypes);
 		_artSymbols = Symbols(req.ArtTypes);
-		_tvPlacer = new TvPlacer(_doc, _tvSymbols, req.Clearance, req.TvBottom, req.TvAutoSize, 4.5, Fmt);
+		_tvPlacer = new TvPlacer(_doc, _tvSymbols, req.Clearance, req.TvBottom, req.TvAutoSize, TeamSettings.Current.Tv.RoomDepthFactor, Fmt);
 		_wallPlacer = new WallPlacer(_doc, _artSymbols, req.ArtHeight, req.ArtAlign, req.Clearance, req.Gap, req.MaxPerFace, SideMode.Auto, Fmt);
 		_doors = PlaceTvCommand.DoorBoxes(_doc);
 		_tvPlans.Clear();
@@ -2508,7 +2508,7 @@ internal class RevitStudioHost : IStudioHost
 		}
 	}
 
-	private static readonly double LogoWidth = UnitUtils.ConvertToInternalUnits(120.0, UnitTypeId.Centimeters);
+	private static double LogoWidth => UnitUtils.ConvertToInternalUnits(TeamSettings.Current.Logo.WidthCm, UnitTypeId.Centimeters);
 
 	// Arma la familia "Qbiq Logo" con la imagen del cliente. Sin imagen todavía, con una de reemplazo:
 	// cuando llegue la del cliente, Room Studio o Place Logo la cambian y todos los logos se actualizan
@@ -2557,7 +2557,7 @@ internal class RevitStudioHost : IStudioHost
 		{
 			return Fail("this wall already has the logo (its image was updated)");
 		}
-		WallPlacer placer = new WallPlacer(_doc, new List<FamilySymbol> { symbol }, UnitUtils.ConvertToInternalUnits(150.0, UnitTypeId.Centimeters), HeightAlign.Center, UnitUtils.ConvertToInternalUnits(30.0, UnitTypeId.Centimeters), 0.0, 1, SideMode.Auto, Fmt) { IgnoreExisting = true };
+		WallPlacer placer = new WallPlacer(_doc, new List<FamilySymbol> { symbol }, UnitUtils.ConvertToInternalUnits(TeamSettings.Current.Logo.CenterHeightCm, UnitTypeId.Centimeters), HeightAlign.Center, UnitUtils.ConvertToInternalUnits(30.0, UnitTypeId.Centimeters), 0.0, 1, SideMode.Auto, Fmt) { IgnoreExisting = true };
 		FaceRanges ranges = new FaceRanges();
 		ranges.Add(f.Face.Wall.Id, f.Face.Sign, f.Face.U0, f.Face.U1);
 		placer.Ranges = ranges;
