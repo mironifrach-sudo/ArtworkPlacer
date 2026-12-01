@@ -57,12 +57,65 @@ public class StudioWindow : Window
 	{
 		Artwork,
 		Accent,
+		Logo,
+		Tv,
+		None
+	}
+
+	// Los pasos de Room Studio: cada uno muestra solo lo suyo y decide qué hace un clic en un muro
+	private enum Stage
+	{
+		Setup,
+		Artwork,
+		Tv,
+		Accent,
+		Plants,
 		Logo
 	}
 
-	private WallTool _tool;
+	private static readonly string[] StageTitles = { "Path & rooms", "Artwork", "TVs", "Accent walls", "Plants", "Logo" };
 
-	private readonly Dictionary<WallTool, Button> _toolButtons = new Dictionary<WallTool, Button>();
+	private static readonly string[] StageHelp =
+	{
+		"Load the camera path to see where the video goes, so you only detail what the camera sees. Then check where the rooms come from.",
+		"Suggestions are already on the plan. Click a dashed wall to add artwork, a blue wall to take it off, and drag a piece to move it.",
+		"Meeting rooms get a TV on the wall at the end of the table, sized to the room. Click a TV to try the next wall, or click a wall in the room to put it there.",
+		"Click walls to add or take off an accent wall. The wall behind each TV can get one automatically.",
+		"Coming next: plants in meeting rooms, open spaces, lounges, reception and corridors.",
+		"Click walls to add or take off the client's logo. The wall facing the main entrance is picked for you when the design JSON has it."
+	};
+
+	private Stage _stage;
+
+	private readonly Dictionary<Stage, Button> _stepButtons = new Dictionary<Stage, Button>();
+
+	private readonly Dictionary<Stage, UIElement> _stagePanels = new Dictionary<Stage, UIElement>();
+
+	private readonly ContentControl _stageHost = new ContentControl();
+
+	private readonly TextBlock _stageTitle = new TextBlock { FontSize = 16.0, FontWeight = FontWeights.SemiBold };
+
+	private readonly TextBlock _stageHelp = new TextBlock { Foreground = Theme.Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0.0, 4.0, 0.0, 0.0) };
+
+	private readonly Button _backButton = new Button { Content = "Back", Padding = new Thickness(14.0, 6.0, 14.0, 6.0) };
+
+	private readonly Button _nextButton = new Button { Content = "Next", Padding = new Thickness(18.0, 6.0, 18.0, 6.0) };
+
+	// Sobre el plano: qué hace un clic en un muro en este paso
+	private readonly TextBlock _modeChip = new TextBlock { FontSize = 12.0, FontWeight = FontWeights.SemiBold, Foreground = Theme.AccentStrong };
+
+	// Recorrido de la cámara (Enscape)
+	private CameraPath _path;
+
+	private readonly TextBlock _pathInfo = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0.0, 8.0, 0.0, 0.0) };
+
+	private readonly CheckBox _showPath = new CheckBox { Content = "Show the path on the plan", Margin = new Thickness(0.0, 8.0, 0.0, 0.0) };
+
+	private readonly Button _pathButton = new Button { Content = "Load camera path…", Padding = new Thickness(14.0, 7.0, 14.0, 7.0), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 10.0, 0.0, 0.0) };
+
+	private readonly Button _pathRemove = new Button { Content = "Remove", Margin = new Thickness(0.0, 6.0, 0.0, 0.0), HorizontalAlignment = HorizontalAlignment.Left };
+
+	private WallTool _tool;
 
 	private readonly CheckBox _accentOnTv = new CheckBox { Content = "Accent wall behind the TV in meeting rooms" };
 
@@ -210,35 +263,24 @@ public class StudioWindow : Window
 		}
 
 		DockPanel root = new DockPanel();
-		Border header = Theme.Header("Room Studio", "Click rooms or walls to plan TVs and artwork. Everything shows on the plan before it goes in the model.");
+		Border header = Theme.Header("Room Studio", "Go through the steps above the panel on the right. Everything shows on the plan first, and goes in the model only when you click Place in model.");
 		Grid headerGrid = (Grid)header.Child;
 		headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		StackPanel levelPick = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 		levelPick.Children.Add(new TextBlock { Text = "Level", Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0.0, 0.0, 10.0, 0.0) });
 		levelPick.Children.Add(_levelBox);
-		Button json = new Button { Content = (host.LayoutNote != null && host.LayoutNote.StartsWith("Rooms from")) ? "Other design JSON…" : "Load design JSON…", Margin = new Thickness(16.0, 0.0, 0.0, 0.0), Padding = new Thickness(12.0, 5.0, 12.0, 5.0), ToolTip = "Use the rooms from the design's JSON (downloaded from the Qbiq platform) instead of Revit's rooms" };
-		json.Click += (s, e) => LoadLayout();
-		levelPick.Children.Add(json);
-		if (host.LayoutNote != null && host.LayoutNote.StartsWith("Rooms from"))
-		{
-			Button revit = new Button { Content = "Use Revit rooms", Style = Theme.Get("Link"), Margin = new Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center };
-			revit.Click += (s, e) =>
-			{
-				RequestedRevitRooms = true;
-				DialogResult = false;
-				Close();
-			};
-			levelPick.Children.Add(revit);
-		}
 		Grid.SetColumn(levelPick, 2);
 		headerGrid.Children.Add(levelPick);
 		DockPanel.SetDock(header, Dock.Top);
 		root.Children.Add(header);
+		Border steps = BuildSteps();
+		DockPanel.SetDock(steps, Dock.Top);
+		root.Children.Add(steps);
 		StackPanel footerText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
 		footerText.Children.Add(_summary);
 		footerText.Children.Add(_status);
 		Button cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16.0, 8.0, 16.0, 8.0) };
-		Border footer = Theme.Footer(footerText, _startOverButton, _suggestButton, _saveButton, cancel, _placeButton);
+		Border footer = Theme.Footer(footerText, _startOverButton, _saveButton, cancel, _placeButton);
 		DockPanel.SetDock(footer, Dock.Bottom);
 		root.Children.Add(footer);
 		Border right = BuildInspector();
@@ -257,6 +299,21 @@ public class StudioWindow : Window
 		body.Children.Add(right);
 		root.Children.Add(body);
 		Content = root;
+		// El recorrido y el paso: lo que quedó guardado; la primera vez, el paso 1
+		_showPath.IsChecked = settings.ShowPath;
+		if (settings.CameraPath != null && System.IO.File.Exists(settings.CameraPath))
+		{
+			try
+			{
+				_path = CameraPath.Load(settings.CameraPath);
+			}
+			catch
+			{
+				_path = null;
+			}
+		}
+		ShowPathInfo();
+		GoTo((Stage)Math.Max(0, Math.Min((int)Stage.Logo, settings.Stage)));
 
 		foreach (PlanLevel level in host.Levels)
 		{
@@ -275,7 +332,7 @@ public class StudioWindow : Window
 		_plan.MarkerClicked += OnMarker;
 		_plan.MarkerMoved += (m, center) => Run(() => _host.MovePiece(m.Key, center));
 		_plan.AddClicked += (face) => Run(() => _host.AddPiece(face.Key));
-		_plan.FaceClicked += (face) => Run(() => (_tool == WallTool.Accent) ? _host.ToggleAccent(face.Key) : ((_tool == WallTool.Logo) ? _host.ToggleLogo(face.Key) : _host.ChangeFace(face.Key)));
+		_plan.FaceClicked += OnFace;
 		_suggestButton.Click += (s, e) => Run(() => _host.Suggest());
 		_saveButton.Click += (s, e) => SaveNow();
 		_startOverButton.Click += (s, e) => StartOver();
@@ -401,6 +458,7 @@ public class StudioWindow : Window
 		legend.Children.Add(Swatch(Theme.Accent, dashed: true, "Free wall, click to use"));
 		legend.Children.Add(Swatch(PlanView.AccentWallBrush, dashed: false, "Accent wall"));
 		legend.Children.Add(Swatch(PlanView.ExistingFill, dashed: false, "Already in the model"));
+		legend.Children.Add(Swatch(PlanView.CameraPathBrush, dashed: false, "Camera path"));
 		legend.Children.Add(Swatch(Theme.Danger, dashed: false, "Door"));
 		legend.Children.Add(new TextBlock
 		{
@@ -422,18 +480,17 @@ public class StudioWindow : Window
 		view.Children.Add(zoomIn);
 		view.Children.Add(fit);
 		area.Children.Add(view);
-		StackPanel tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12.0) };
-		tools.Children.Add(new TextBlock { Text = "Click walls for", Foreground = Theme.Muted, FontSize = 12.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4.0, 0.0, 8.0, 0.0) });
-		foreach (WallTool tool in new[] { WallTool.Artwork, WallTool.Accent, WallTool.Logo })
+		area.Children.Add(new Border
 		{
-			Button b = new Button { Content = tool.ToString(), Padding = new Thickness(10.0, 5.0, 10.0, 5.0), Margin = new Thickness(0.0, 0.0, 4.0, 0.0), BorderThickness = new Thickness(1.0) };
-			WallTool t = tool;
-			b.Click += (s, e) => SetTool(t);
-			_toolButtons[tool] = b;
-			tools.Children.Add(b);
-		}
-		area.Children.Add(tools);
-		SetTool(WallTool.Artwork);
+			HorizontalAlignment = HorizontalAlignment.Left,
+			VerticalAlignment = VerticalAlignment.Top,
+			Margin = new Thickness(12.0),
+			Padding = new Thickness(10.0, 5.0, 10.0, 5.0),
+			CornerRadius = new CornerRadius(6.0),
+			Background = Theme.AccentSoft,
+			IsHitTestVisible = false,
+			Child = _modeChip
+		});
 		_actionBar.Child = _actionContent;
 		area.Children.Add(_actionBar);
 		return area;
@@ -457,39 +514,193 @@ public class StudioWindow : Window
 		return p;
 	}
 
+	// Panel de la derecha: el título y la ayuda del paso, la ficha del room elegido, lo del paso, y Atrás/Siguiente
 	private Border BuildInspector()
 	{
-		StackPanel stack = new StackPanel();
-		stack.Children.Add(_selection);
-		_drywallOnly.Margin = new Thickness(0.0, 24.0, 0.0, 0.0);
-		stack.Children.Add(_drywallOnly);
-		TextBlock dryNote = Theme.Note("TVs and artwork go only on walls whose finish on that side is gypsum or drywall.");
-		dryNote.FontSize = 12.0;
-		dryNote.Margin = new Thickness(24.0, 2.0, 0.0, 0.0);
-		stack.Children.Add(dryNote);
-		_artInOffices.Margin = new Thickness(0.0, 12.0, 0.0, 0.0);
-		stack.Children.Add(_artInOffices);
-		TextBlock officeNote = Theme.Note("Offices, restrooms, storage and service rooms get no artwork. Window walls and the facade never do. To use one office anyway, choose Artwork for that room.");
-		officeNote.FontSize = 12.0;
-		officeNote.Margin = new Thickness(24.0, 2.0, 0.0, 0.0);
-		stack.Children.Add(officeNote);
-		stack.Children.Add(Section("Artwork"));
+		_stagePanels[Stage.Setup] = BuildSetupPanel();
+		_stagePanels[Stage.Artwork] = BuildArtworkPanel();
+		_stagePanels[Stage.Tv] = BuildTvPanel();
+		_stagePanels[Stage.Accent] = BuildAccentPanel();
+		_stagePanels[Stage.Plants] = BuildPlantsPanel();
+		_stagePanels[Stage.Logo] = BuildLogoPanel();
+		StackPanel top = new StackPanel { Margin = new Thickness(20.0, 18.0, 20.0, 12.0) };
+		top.Children.Add(_stageTitle);
+		top.Children.Add(_stageHelp);
+		StackPanel body = new StackPanel();
+		body.Children.Add(_selection);
+		body.Children.Add(_stageHost);
+		DockPanel nav = new DockPanel { Margin = new Thickness(20.0, 10.0, 20.0, 14.0), LastChildFill = false };
+		_backButton.Click += (s, e) => GoTo(_stage - 1);
+		_nextButton.Click += (s, e) =>
+		{
+			if (_stage == Stage.Logo)
+			{
+				Accept();
+			}
+			else
+			{
+				GoTo(_stage + 1);
+			}
+		};
+		DockPanel.SetDock(_backButton, Dock.Left);
+		DockPanel.SetDock(_nextButton, Dock.Right);
+		nav.Children.Add(_backButton);
+		nav.Children.Add(_nextButton);
+		DockPanel panel = new DockPanel();
+		DockPanel.SetDock(top, Dock.Top);
+		DockPanel.SetDock(nav, Dock.Bottom);
+		Border line = new Border { Height = 1.0, Background = Theme.Line };
+		DockPanel.SetDock(line, Dock.Top);
+		panel.Children.Add(top);
+		panel.Children.Add(line);
+		panel.Children.Add(nav);
+		panel.Children.Add(new ScrollViewer
+		{
+			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+			Padding = new Thickness(20.0, 6.0, 20.0, 18.0),
+			Content = body
+		});
+		return new Border
+		{
+			Width = 380.0,
+			Background = Theme.Panel,
+			BorderBrush = Theme.Line,
+			BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0),
+			Child = panel
+		};
+	}
+
+	// La barra de pasos: 1 Path & rooms · 2 Artwork · 3 TVs · 4 Accent walls · 5 Plants · 6 Logo
+	private Border BuildSteps()
+	{
+		StackPanel row = new StackPanel { Orientation = Orientation.Horizontal };
+		foreach (Stage stage in Enum.GetValues(typeof(Stage)))
+		{
+			Stage st = stage;
+			StackPanel label = new StackPanel { Orientation = Orientation.Horizontal };
+			label.Children.Add(new TextBlock { Text = ((int)stage + 1).ToString(), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0.0, 0.0, 8.0, 0.0) });
+			label.Children.Add(new TextBlock { Text = StageTitles[(int)stage] + ((stage == Stage.Plants) ? " (soon)" : "") });
+			Button b = new Button { Content = label, Padding = new Thickness(14.0, 7.0, 14.0, 7.0), Margin = new Thickness(0.0, 0.0, 6.0, 0.0), BorderThickness = new Thickness(1.0) };
+			b.Click += (s, e) => GoTo(st);
+			_stepButtons[stage] = b;
+			row.Children.Add(b);
+		}
+		return new Border
+		{
+			Background = Theme.Canvas,
+			BorderBrush = Theme.Line,
+			BorderThickness = new Thickness(0.0, 0.0, 0.0, 1.0),
+			Padding = new Thickness(24.0, 10.0, 24.0, 10.0),
+			Child = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = row }
+		};
+	}
+
+	private void GoTo(Stage stage)
+	{
+		stage = (Stage)Math.Max(0, Math.Min((int)Stage.Logo, (int)stage));
+		_stage = stage;
+		foreach (KeyValuePair<Stage, Button> kv in _stepButtons)
+		{
+			bool on = kv.Key == stage;
+			kv.Value.Background = on ? Theme.AccentSoft : Theme.Panel;
+			kv.Value.BorderBrush = on ? Theme.Accent : Theme.LineStrong;
+			kv.Value.Foreground = on ? Theme.AccentStrong : ((kv.Key == Stage.Plants) ? Theme.Muted : Theme.Ink);
+		}
+		_stageTitle.Text = $"{(int)stage + 1}. {StageTitles[(int)stage]}";
+		_stageHelp.Text = StageHelp[(int)stage];
+		_stageHost.Content = _stagePanels[stage];
+		_backButton.Visibility = (stage == Stage.Setup) ? Visibility.Hidden : Visibility.Visible;
+		_nextButton.Content = (stage == Stage.Logo) ? "Done: Place in model" : $"Next: {StageTitles[(int)stage + 1]}";
+		SetTool((stage == Stage.Artwork) ? WallTool.Artwork : ((stage == Stage.Tv) ? WallTool.Tv : ((stage == Stage.Accent) ? WallTool.Accent : ((stage == Stage.Logo) ? WallTool.Logo : WallTool.None))));
+		if (_state != null)
+		{
+			UpdateSummary(null);
+		}
+	}
+
+	// Un clic en un muro hace lo del paso en que estás
+	private void OnFace(PlanFace face)
+	{
+		switch (_tool)
+		{
+		case WallTool.Artwork:
+			Run(() => _host.ChangeFace(face.Key));
+			break;
+		case WallTool.Tv:
+			Run(() => _host.MoveTvTo(face.Key));
+			break;
+		case WallTool.Accent:
+			Run(() => _host.ToggleAccent(face.Key));
+			break;
+		case WallTool.Logo:
+			Run(() => _host.ToggleLogo(face.Key));
+			break;
+		default:
+			_status.Foreground = Theme.Muted;
+			_status.Text = "Walls do something in the Artwork, TVs, Accent walls and Logo steps. Here you can click rooms to choose what they get.";
+			break;
+		}
+	}
+
+	private StackPanel BuildSetupPanel()
+	{
+		StackPanel p = new StackPanel();
+		p.Children.Add(SectionTitle("Camera path"));
+		p.Children.Add(SmallNote("The Enscape video path (.xml). It's drawn on the plan in purple, with a mark for where the camera looks at each keyframe."));
+		_pathButton.Click += (s, e) => BrowsePath();
+		p.Children.Add(_pathButton);
+		p.Children.Add(_pathInfo);
+		_showPath.Checked += (s, e) => ShowPath();
+		_showPath.Unchecked += (s, e) => ShowPath();
+		p.Children.Add(_showPath);
+		_pathRemove.Style = Theme.Get("Link");
+		_pathRemove.Click += (s, e) => SetPath(null);
+		p.Children.Add(_pathRemove);
+		Button create = new Button { Content = "Create a path here…", IsEnabled = false, Padding = new Thickness(14.0, 7.0, 14.0, 7.0), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 14.0, 0.0, 0.0), ToolTip = "Coming with the new path tool" };
+		ToolTipService.SetShowOnDisabled(create, true);
+		p.Children.Add(create);
+		p.Children.Add(SmallNote("Coming soon: draw the path here with the new path tool."));
+		p.Children.Add(SectionTitle("Rooms"));
+		bool fromJson = _host.LayoutNote != null && _host.LayoutNote.StartsWith("Rooms from");
+		p.Children.Add(SmallNote(fromJson ? _host.LayoutNote : "The rooms come from the Revit model. Load the design JSON from the Qbiq platform to use its rooms, core and main entrance instead."));
+		Button json = new Button { Content = fromJson ? "Other design JSON…" : "Load design JSON…", Padding = new Thickness(14.0, 7.0, 14.0, 7.0), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 10.0, 0.0, 0.0) };
+		json.Click += (s, e) => LoadLayout();
+		p.Children.Add(json);
+		if (fromJson)
+		{
+			Button revit = new Button { Content = "Use Revit rooms instead", Style = Theme.Get("Link"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0.0, 6.0, 0.0, 0.0) };
+			revit.Click += (s, e) =>
+			{
+				RequestedRevitRooms = true;
+				DialogResult = false;
+				Close();
+			};
+			p.Children.Add(revit);
+		}
+		p.Children.Add(SectionTitle("Rooms on the plan"));
+		p.Children.Add(SmallNote("Click a room (Shift-click for more) and choose Nothing, Artwork or TV. Keys: A artwork, T TV, N nothing."));
+		return p;
+	}
+
+	private StackPanel BuildArtworkPanel()
+	{
+		StackPanel p = new StackPanel();
 		if (_host.Boards.Count > 0)
 		{
 			StackPanel client = Field("Client", _clientBox);
-			client.Margin = new Thickness(0.0, 0.0, 0.0, 4.0);
+			client.Margin = new Thickness(0.0, 8.0, 0.0, 4.0);
 			client.Children.Add(_clientNote);
-			stack.Children.Add(client);
+			p.Children.Add(client);
 		}
 		if (_host.Collections.Count > 0)
 		{
 			StackPanel collection = Field("Collection", _collectionBox);
 			collection.Margin = new Thickness(0.0, 8.0, 0.0, 8.0);
-			stack.Children.Add(collection);
+			p.Children.Add(collection);
 			_collectionField = collection;
 		}
 		_typeBox = TypeBox(_artList);
-		stack.Children.Add(_typeBox);
+		p.Children.Add(_typeBox);
 		Grid amount = new Grid();
 		amount.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		amount.ColumnDefinitions.Add(new ColumnDefinition());
@@ -500,56 +711,178 @@ public class StudioWindow : Window
 		TextBlock more = new TextBlock { Text = "More", Foreground = Theme.Muted, FontSize = 12.0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8.0, 0.0, 0.0, 0.0) };
 		Grid.SetColumn(more, 2);
 		amount.Children.Add(more);
-		stack.Children.Add(Field("Amount of artwork (redoes the suggestions)", amount));
+		p.Children.Add(Field("Amount of artwork (redoes the suggestions)", amount));
+		_suggestButton.HorizontalAlignment = HorizontalAlignment.Left;
+		_suggestButton.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
+		_suggestButton.ToolTip = "Add suggestions on walls that don't have artwork yet";
+		p.Children.Add(_suggestButton);
 		ShowClient();
-		stack.Children.Add(TeamBadge("Team rules · locked. Height, clearance and spacing are the same in every project."));
-		stack.Children.Add(Field("Height", Pair(_alignBox, _heightBox)));
-		stack.Children.Add(Field("Clear of doors and corners", _clearBox));
-		stack.Children.Add(Field("Pieces per wall, max", Pair(_maxBox, null)));
-		stack.Children.Add(Field("Gap between pieces", _gapBox));
-		stack.Children.Add(Section("TV"));
-		stack.Children.Add(TypeBox(_tvList));
-		stack.Children.Add(TeamBadge("Team rules · locked. TV height and sizing."));
-		stack.Children.Add(Field("Bottom edge height", _tvBottomBox));
+		p.Children.Add(SectionTitle("Where artwork can go"));
+		p.Children.Add(_drywallOnly);
+		TextBlock dryNote = Theme.Note("Artwork goes only on walls whose finish on that side is gypsum or drywall.");
+		dryNote.FontSize = 12.0;
+		dryNote.Margin = new Thickness(24.0, 2.0, 0.0, 0.0);
+		p.Children.Add(dryNote);
+		_artInOffices.Margin = new Thickness(0.0, 12.0, 0.0, 0.0);
+		p.Children.Add(_artInOffices);
+		TextBlock officeNote = Theme.Note("Offices, restrooms, storage and service rooms get no artwork. Window walls and the facade never do. To use one office anyway, choose Artwork for that room.");
+		officeNote.FontSize = 12.0;
+		officeNote.Margin = new Thickness(24.0, 2.0, 0.0, 0.0);
+		p.Children.Add(officeNote);
+		p.Children.Add(TeamBadge("Team rules · locked. Height, clearance and spacing are the same in every project."));
+		p.Children.Add(Field("Height", Pair(_alignBox, _heightBox)));
+		p.Children.Add(Field("Clear of doors and corners", _clearBox));
+		p.Children.Add(Field("Pieces per wall, max", Pair(_maxBox, null)));
+		p.Children.Add(Field("Gap between pieces", _gapBox));
+		return p;
+	}
+
+	private StackPanel BuildTvPanel()
+	{
+		StackPanel p = new StackPanel();
+		p.Children.Add(SmallNote("Rooms named meeting, conference or boardroom start as TV rooms. Click any room and choose TV to add one, or Nothing to leave it out. A room that already has a TV keeps it."));
+		p.Children.Add(SectionTitle("TV types"));
+		p.Children.Add(TypeBox(_tvList));
+		p.Children.Add(TeamBadge("Team rules · locked. TV height and sizing."));
+		p.Children.Add(Field("Bottom edge height", _tvBottomBox));
 		_autoSize.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
-		stack.Children.Add(_autoSize);
-		// Logo: el muro de la entrada (con JSON), más los que se marquen; la imagen se puede elegir después
-		stack.Children.Add(SectionTitle("Logo"));
+		p.Children.Add(_autoSize);
+		p.Children.Add(SmallNote("Size from the room depth: up to 4.5 m 55\", up to 6 m 75\", up to 7.5 m 85\", bigger 100\", and never more than about half the wall."));
+		return p;
+	}
+
+	private StackPanel BuildAccentPanel()
+	{
+		StackPanel p = new StackPanel();
+		_accentOnTv.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
+		p.Children.Add(_accentOnTv);
+		p.Children.Add(SectionTitle("Finish"));
+		p.Children.Add(Pick(_accentPaint, _accentMaterialBox));
+		p.Children.Add(Pick(_accentType, _accentTypeBox));
+		if (_host.AccentNote != null)
+		{
+			p.Children.Add(SmallNote(_host.AccentNote));
+		}
+		p.Children.Add(SmallNote("If a wall runs past the room, it's split so only that room's stretch changes."));
+		return p;
+	}
+
+	private StackPanel BuildPlantsPanel()
+	{
+		StackPanel p = new StackPanel();
+		p.Children.Add(SmallNote("Plants are the next step to be built. They'll go in meeting rooms, open spaces, lounges, reception and corridors, in corners and along walls, away from doors and walkways. Closed offices only when you allow it."));
+		return p;
+	}
+
+	private StackPanel BuildLogoPanel()
+	{
+		StackPanel p = new StackPanel();
 		if (_host.HasLogoWall)
 		{
-			stack.Children.Add(_placeLogo);
+			_placeLogo.Margin = new Thickness(0.0, 8.0, 0.0, 0.0);
+			p.Children.Add(_placeLogo);
 		}
-		DockPanel image = new DockPanel { Margin = new Thickness(0.0, 8.0, 0.0, 0.0) };
+		DockPanel image = new DockPanel { Margin = new Thickness(0.0, 10.0, 0.0, 0.0) };
 		Button choose = new Button { Content = "Choose image…", Style = Theme.Get("Link"), Margin = new Thickness(8.0, 0.0, -6.0, 0.0) };
 		choose.Click += (s, e) => BrowseLogo();
 		DockPanel.SetDock(choose, Dock.Right);
 		image.Children.Add(choose);
 		image.Children.Add(_logoImageText);
-		stack.Children.Add(image);
-		stack.Children.Add(SmallNote("Pick Logo above the plan and click walls to add or take off a logo. No image yet? A placeholder goes in; choose the client's image later, here or in Place Logo, and every logo updates."));
-		// Accent walls
-		stack.Children.Add(SectionTitle("Accent walls"));
-		stack.Children.Add(_accentOnTv);
-		stack.Children.Add(Pick(_accentPaint, _accentMaterialBox));
-		stack.Children.Add(Pick(_accentType, _accentTypeBox));
-		if (_host.AccentNote != null)
+		p.Children.Add(image);
+		p.Children.Add(SmallNote("No image yet? A placeholder goes in; choose the client's image later and everything updates."));
+		p.Children.Add(SectionTitle("Ready?"));
+		p.Children.Add(SmallNote("Check the plan, then click Place in model. Everything goes in as one Undo, and the new pieces are selected so you can review them."));
+		return p;
+	}
+
+	// ---- Recorrido de la cámara ----
+
+	private void BrowsePath()
+	{
+		OpenFileDialog dlg = new OpenFileDialog
 		{
-			stack.Children.Add(SmallNote(_host.AccentNote));
-		}
-		stack.Children.Add(SmallNote("Pick Accent above the plan and click walls to add or take one off. If a wall runs past the room, it's split so only that room's stretch changes."));
-		return new Border
-		{
-			Width = 380.0,
-			Background = Theme.Panel,
-			BorderBrush = Theme.Line,
-			BorderThickness = new Thickness(1.0, 0.0, 0.0, 0.0),
-			Child = new ScrollViewer
-			{
-				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-				Padding = new Thickness(20.0, 18.0, 20.0, 18.0),
-				Content = stack
-			}
+			Filter = "Enscape video path (*.xml)|*.xml",
+			Title = "Load the camera path",
+			InitialDirectory = (_path != null) ? System.IO.Path.GetDirectoryName(_path.File) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")
 		};
+		if (dlg.ShowDialog(this) == true)
+		{
+			SetPath(dlg.FileName);
+		}
+	}
+
+	private void SetPath(string file)
+	{
+		if (file == null)
+		{
+			_path = null;
+		}
+		else
+		{
+			try
+			{
+				_path = CameraPath.Load(file);
+				_showPath.IsChecked = true;
+			}
+			catch (Exception ex)
+			{
+				_path = null;
+				Problem("Couldn't read " + System.IO.Path.GetFileName(file) + ": " + ex.Message);
+			}
+		}
+		ShowPathInfo();
+		ShowPath();
+	}
+
+	private void ShowPathInfo()
+	{
+		_pathButton.Content = (_path == null) ? "Load camera path…" : "Load another path…";
+		_showPath.Visibility = (_path == null) ? Visibility.Collapsed : Visibility.Visible;
+		_pathRemove.Visibility = _showPath.Visibility;
+		if (_path == null)
+		{
+			_pathInfo.Foreground = Theme.Muted;
+			_pathInfo.Text = "No path loaded.";
+			return;
+		}
+		double? seconds = _path.Seconds;
+		string time = seconds.HasValue ? $" · {(int)(seconds.Value / 60.0)}:{(int)(seconds.Value % 60.0):00} min" : "";
+		PlanLevel on = PathLevel();
+		_pathInfo.Foreground = Theme.Ink;
+		_pathInfo.Text = $"{_path.Name}\n{_path.Keys.Count} keyframes · {_path.Meters:0} m{time}" + ((on != null) ? " · on " + on.Name : "");
+		if (on != null && !PathOverlaps(on))
+		{
+			_pathInfo.Text += "\nMost of the path is outside this level's rooms. Is it from this project?";
+		}
+	}
+
+	// El nivel del recorrido: el más alto que queda por debajo de la cámara
+	private PlanLevel PathLevel()
+	{
+		if (_path == null || _host.Levels.Count == 0)
+		{
+			return null;
+		}
+		double h = _path.HeightFeet;
+		return _host.Levels.Where((PlanLevel l) => l.Elevation <= h + 1.0).OrderByDescending((PlanLevel l) => l.Elevation).FirstOrDefault() ?? _host.Levels.OrderBy((PlanLevel l) => l.Elevation).First();
+	}
+
+	private bool PathOverlaps(PlanLevel level)
+	{
+		List<Point> rooms = level.Rooms.SelectMany((PlanRoom r) => r.Loops).SelectMany((Point[] l) => l).ToList();
+		if (rooms.Count == 0)
+		{
+			return true;
+		}
+		double x0 = rooms.Min((Point q) => q.X), x1 = rooms.Max((Point q) => q.X), y0 = rooms.Min((Point q) => q.Y), y1 = rooms.Max((Point q) => q.Y);
+		List<Point> pts = _path.PlanPoints();
+		return pts.Count((Point q) => q.X >= x0 && q.X <= x1 && q.Y >= y0 && q.Y <= y1) * 2 >= pts.Count;
+	}
+
+	private void ShowPath()
+	{
+		bool show = _path != null && _showPath.IsChecked == true && _level != null && PathLevel()?.Id == _level.Id;
+		_plan.ShowPath(show ? _path.PlanPoints() : null, show ? _path.Keys.Select(CameraPath.PlanLook).ToList() : null);
 	}
 
 	private static TextBlock SectionTitle(string title)
@@ -620,14 +953,7 @@ public class StudioWindow : Window
 	private void SetTool(WallTool tool)
 	{
 		_tool = tool;
-		foreach (KeyValuePair<WallTool, Button> kv in _toolButtons)
-		{
-			kv.Value.Background = (kv.Key == tool) ? Theme.AccentSoft : Theme.Panel;
-			kv.Value.BorderBrush = (kv.Key == tool) ? Theme.Accent : Theme.LineStrong;
-			kv.Value.Foreground = (kv.Key == tool) ? Theme.AccentStrong : Theme.Ink;
-		}
-		_status.Foreground = Theme.Muted;
-		_status.Text = (tool == WallTool.Accent) ? "Click walls to add or take off an accent wall." : ((tool == WallTool.Logo) ? "Click walls to add or take off the logo." : "Click walls to add or take off artwork.");
+		_modeChip.Text = (tool == WallTool.Artwork) ? "Clicking a wall: artwork" : ((tool == WallTool.Tv) ? "Clicking a wall: put the room's TV there" : ((tool == WallTool.Accent) ? "Clicking a wall: accent wall" : ((tool == WallTool.Logo) ? "Clicking a wall: logo" : "Clicking a room: choose what it gets")));
 	}
 
 	private UIElement Section(string title)
@@ -715,6 +1041,7 @@ public class StudioWindow : Window
 	private void ShowPlan()
 	{
 		_plan.Show(_level, _state?.Markers, _state?.Faces);
+		ShowPath();
 	}
 
 	private void Start()
@@ -1213,7 +1540,7 @@ public class StudioWindow : Window
 		}
 		else
 		{
-			_status.Text = "Click a dashed wall to add artwork, a blue wall to remove it, or a TV to move it.";
+			_status.Text = StageHelp[(int)_stage];
 		}
 	}
 
@@ -1394,6 +1721,9 @@ public class StudioWindow : Window
 		_settings.RoomCollections = AllRooms.Where((PlanRoom r) => r.Collection != null).ToDictionary((PlanRoom r) => r.Id, (PlanRoom r) => r.Collection);
 		_settings.Client = SelectedClient?.Name;
 		_settings.RoomZones = AllRooms.Where((PlanRoom r) => r.Zone.HasValue).ToDictionary((PlanRoom r) => r.Id, (PlanRoom r) => r.Zone.Value);
+		_settings.CameraPath = _path?.File;
+		_settings.ShowPath = _showPath.IsChecked == true;
+		_settings.Stage = (int)_stage;
 		// El plan solo se guarda si llegó a armarse (si la planificación falló, queda el anterior)
 		if (_state != null)
 		{

@@ -49,6 +49,10 @@ public class ProjectMemory
 
 	public PlanSnapshot Plan;
 
+	public string CameraPath;
+
+	public bool ShowPath = true;
+
 	// Keys present in the stored JSON: only those overwrite the team defaults when loading
 	private readonly HashSet<string> _present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -73,7 +77,9 @@ public class ProjectMemory
 			RoomZones = new Dictionary<long, ArtZone>(s.RoomZones),
 			ArtChecked = new HashSet<long>(s.ArtChecked),
 			TvChecked = new HashSet<long>(s.TvChecked),
-			Plan = s.Plan
+			Plan = s.Plan,
+			CameraPath = s.CameraPath,
+			ShowPath = s.ShowPath
 		};
 	}
 
@@ -97,6 +103,8 @@ public class ProjectMemory
 		if (Has("artChecked")) s.ArtChecked = new HashSet<long>(ArtChecked);
 		if (Has("tvChecked")) s.TvChecked = new HashSet<long>(TvChecked);
 		if (Has("plan") && Plan != null) s.Plan = Plan;
+		if (Has("cameraPath")) s.CameraPath = CameraPath;
+		if (Has("showPath")) s.ShowPath = ShowPath;
 	}
 
 	private bool Has(string key)
@@ -127,7 +135,9 @@ public class ProjectMemory
 			["roomZones"] = RoomZones.OrderBy((KeyValuePair<long, ArtZone> kv) => kv.Key).ToDictionary((KeyValuePair<long, ArtZone> kv) => Key(kv.Key), (KeyValuePair<long, ArtZone> kv) => (object)kv.Value.ToString()),
 			["artChecked"] = ArtChecked.OrderBy((long id) => id).ToArray(),
 			["tvChecked"] = TvChecked.OrderBy((long id) => id).ToArray(),
-			["plan"] = (Plan == null) ? null : PlanToJson(Plan)
+			["plan"] = (Plan == null) ? null : PlanToJson(Plan),
+			["cameraPath"] = CameraPath,
+			["showPath"] = ShowPath
 		};
 		return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(d);
 	}
@@ -180,6 +190,8 @@ public class ProjectMemory
 			m.ArtChecked = Ids(d, "artChecked");
 			m.TvChecked = Ids(d, "tvChecked");
 			m.Plan = (Get(d, "plan") is Dictionary<string, object> plan) ? PlanFromJson(plan) : null;
+			m.CameraPath = Str(d, "cameraPath");
+			m.ShowPath = !(Get(d, "showPath") is bool show) || show;
 			return m;
 		}
 		catch

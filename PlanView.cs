@@ -39,6 +39,27 @@ public class PlanView : FrameworkElement
 	// Pieza que ya estaba en el modelo y se va a borrar al colocar
 	private static readonly Pen DeletePen = Freeze(new Pen(Theme.Danger, 1.5) { DashStyle = new DashStyle(new double[] { 2, 2 }, 0) });
 
+	// Recorrido de la cámara (Enscape): línea violeta con marcas hacia donde mira
+	private static readonly Brush PathBrush = Freeze(new SolidColorBrush(Color.FromRgb(124, 58, 237)));
+
+	private static readonly Pen PathPen = Freeze(new Pen(PathBrush, 2.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round });
+
+	private static readonly Pen LookPen = Freeze(new Pen(PathBrush, 1.5) { EndLineCap = PenLineCap.Triangle });
+
+	private List<Point> _path;
+
+	private List<Vector> _pathLooks;
+
+	public static Brush CameraPathBrush => PathBrush;
+
+	// null o vacío = sin recorrido en este nivel
+	public void ShowPath(List<Point> points, List<Vector> looks)
+	{
+		_path = points;
+		_pathLooks = looks;
+		InvalidateVisual();
+	}
+
 	public static readonly Brush ExistingFill = Freeze(new SolidColorBrush(Color.FromRgb(150, 156, 166)));
 
 	private static readonly Typeface Regular = new Typeface(Theme.Font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -247,6 +268,10 @@ public class PlanView : FrameworkElement
 		{
 			DrawFace(dc, f);
 		}
+		if (_path != null && _path.Count > 1)
+		{
+			DrawPath(dc, dpi);
+		}
 		foreach (PlanMarker m in _markers.Where((PlanMarker m) => m.LevelId == _level.Id))
 		{
 			DrawMarker(dc, m);
@@ -451,6 +476,36 @@ public class PlanView : FrameworkElement
 			pen = hot ? new Pen(Theme.Accent, 3.0) : OpenFacePen;
 		}
 		dc.DrawLine(pen, l[0], l[1]);
+	}
+
+	private void DrawPath(DrawingContext dc, double dpi)
+	{
+		List<Point> pts = _path.Select(ToScreen).ToList();
+		StreamGeometry g = new StreamGeometry();
+		using (StreamGeometryContext ctx = g.Open())
+		{
+			ctx.BeginFigure(pts[0], isFilled: false, isClosed: false);
+			ctx.PolyLineTo(pts.Skip(1).ToList(), isStroked: true, isSmoothJoin: true);
+		}
+		g.Freeze();
+		dc.DrawGeometry(null, PathPen, g);
+		// Hacia dónde mira la cámara en cada keyframe
+		for (int i = 0; i < pts.Count && _pathLooks != null && i < _pathLooks.Count; i++)
+		{
+			Vector look = _pathLooks[i];
+			if (look.Length < 1E-06)
+			{
+				continue;
+			}
+			dc.DrawLine(LookPen, pts[i], pts[i] + new Vector(look.X, 0.0 - look.Y) * 16.0);
+			dc.DrawEllipse(Theme.Panel, LookPen, pts[i], 2.5, 2.5);
+		}
+		dc.DrawEllipse(PathBrush, null, pts[0], 6.0, 6.0);
+		dc.DrawEllipse(Theme.Panel, new Pen(PathBrush, 2.5), pts[pts.Count - 1], 5.5, 5.5);
+		FormattedText start = Text("Start", Medium, 10.5, PathBrush, dpi);
+		dc.DrawText(start, new Point(pts[0].X + 9.0, pts[0].Y - start.Height / 2.0));
+		FormattedText end = Text("End", Medium, 10.5, PathBrush, dpi);
+		dc.DrawText(end, new Point(pts[pts.Count - 1].X + 9.0, pts[pts.Count - 1].Y - end.Height / 2.0));
 	}
 
 	private void DrawMarker(DrawingContext dc, PlanMarker m)

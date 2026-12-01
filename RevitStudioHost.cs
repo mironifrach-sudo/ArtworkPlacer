@@ -514,6 +514,7 @@ internal class RevitStudioHost : IStudioHost
 			{
 				Id = level.Id.Value,
 				Name = level.Name,
+				Elevation = level.ProjectElevation,
 				Rooms = rooms.Select(ToPlan).Where((PlanRoom r) => r.Loops.Count > 0).Concat(adopted.Select(ToVirtualPlan)).Concat(layoutIds.Select(ToLayoutPlan)).ToList(),
 				Walls = onLevel.Select((Wall w) => new PlanWall
 				{
@@ -2166,6 +2167,53 @@ internal class RevitStudioHost : IStudioHost
 			_tvChoice[roomId] = Tuple.Create(target.Chosen.Wall.Id.Value, target.Chosen.Sign);
 		}
 		SyncTvFaces(roomId);
+		return State(null);
+	}
+
+	// La TV del room al muro clicado. Si ese muro tenía arte, se le saca para que entre la TV
+	public PreviewResult MoveTvTo(int faceKey)
+	{
+		FaceState f = _faces.FirstOrDefault((FaceState x) => x.Key == faceKey);
+		if (f == null || _req == null)
+		{
+			return null;
+		}
+		if (f.RoomId == 0 || !IsTv(f.RoomId))
+		{
+			return State("This room isn't a TV room. Click the room and choose TV first.");
+		}
+		if (HasExistingTv(f.RoomId))
+		{
+			return State("This room already has a TV in the model. Click it to delete it, and a new one is planned.");
+		}
+		if (!_tvPlans.TryGetValue(f.RoomId, out TvTarget target))
+		{
+			return State(null);
+		}
+		int index = target.Spots.FindIndex((TvSpot s) => s.Wall.Id == f.Face.Wall.Id && s.Sign == f.Face.Sign);
+		TvSpot spot = (index >= 0) ? target.Spots[index] : null;
+		if (spot == null || spot.Symbol == null || !TvAllowed(f))
+		{
+			return State("A TV doesn't fit on this wall" + ((spot?.Problem != null) ? " (" + spot.Problem + ")" : (!TvAllowed(f) && f.Block != null ? " (" + f.Block + ")" : "")) + ".");
+		}
+		if (f.On)
+		{
+			f.On = false;
+			f.Suggested = false;
+			_pins.Keys.Where((Tuple<int, int> k) => k.Item1 == f.Key).ToList().ForEach((Tuple<int, int> k) => _pins.Remove(k));
+			_manual.Remove(f.Key);
+			InTransaction(delegate
+			{
+				ReplanWall(f.Face.Wall);
+			});
+		}
+		if (!SpotAllowed(f.RoomId, spot))
+		{
+			return State("A TV doesn't fit on this wall.");
+		}
+		target.Current = index;
+		_tvChoice[f.RoomId] = Tuple.Create(f.Face.Wall.Id.Value, f.Face.Sign);
+		SyncTvFaces(f.RoomId);
 		return State(null);
 	}
 

@@ -2,7 +2,24 @@
 
 Revit 2024 add-in that automatically places artwork on walls and TVs in meeting rooms, and lines up artwork heights.
 
-## Room Studio
+## The Qbiq Tools tab
+
+Two buttons: **Room Studio**, which does all the room dressing, and **Align Heights**, which fixes artwork that's already placed. (Place Artwork, Place TV and Place Logo are now steps inside Room Studio.)
+
+## Room Studio, step by step
+
+The steps bar under the title runs left to right; each step shows only its own options, and a click on a wall does what that step is about (the chip at the top left of the plan says what).
+
+1. **Path & rooms**: load the Enscape camera path (.xml). It's drawn on the plan in purple, from Start to End, with a mark for where the camera looks at each keyframe, so you only detail what the video shows. It's saved with the project. Below it: where the rooms come from (Revit or the Qbiq design JSON). Creating a path here comes with the new path tool.
+2. **Artwork**: client or collection, types, amount, Suggest artwork; where artwork can go; the team's heights and spacing.
+3. **TVs**: TV types; click a TV for the next wall, or click a wall in the room to put the TV there. Size from the room depth.
+4. **Accent walls**: behind the TV automatically, or click walls; paint or wall type.
+5. **Plants**: coming next.
+6. **Logo**: click walls for the logo; choose the image.
+
+**Back / Next** at the bottom of the panel; on the last step, Next places everything. Room choices (click a room → Nothing / Artwork / TV, or keys A / T / N) work in every step.
+
+## Room Studio details
 
 **Room Studio** (in the **Qbiq Tools** tab) opens a qbiq-styled window with a floor plan of the level, drawn from the model's rooms and walls.
 

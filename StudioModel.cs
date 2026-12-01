@@ -84,6 +84,9 @@ public class PlanLevel
 
 	public string Name;
 
+	// Altura del nivel (pies, desde el origen interno): elige en qué nivel se dibuja el recorrido de la cámara
+	public double Elevation;
+
 	public List<PlanRoom> Rooms = new List<PlanRoom>();
 
 	public List<PlanWall> Walls = new List<PlanWall>();
@@ -282,6 +285,9 @@ public interface IStudioHost
 
 	PreviewResult MoveTv(long roomId);
 
+	// La TV del room al muro clicado (si cabe ahí)
+	PreviewResult MoveTvTo(int faceKey);
+
 	PreviewResult Suggest();
 
 	PreviewResult SetRoomCollection(long roomId, string collection);
@@ -394,4 +400,12 @@ public class StudioSettings
 
 	// Lo planificado en el plano (muros, piezas, TVs, accent, logo); null = nunca se planificó
 	public PlanSnapshot Plan;
+
+	// El recorrido de la cámara (.xml de Enscape) de este proyecto, y si se dibuja en el plano
+	public string CameraPath;
+
+	public bool ShowPath = true;
+
+	// El paso en que quedó Room Studio (solo en la sesión)
+	public int Stage;
 }
