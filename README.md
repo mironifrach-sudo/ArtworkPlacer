@@ -147,7 +147,7 @@ To put a TV on one specific wall, select just that wall: it gets one TV on the f
 
 | Option | Default | What it does |
 |---|---|---|
-| TV size | Auto | **Auto:** the smallest checked TV big enough for the room depth (the largest that fits if none is). **Always the largest that fits:** ignores the room depth |
+| TV size | Auto | **Auto:** the size comes from the room depth (TV wall to the opposite wall), per `tv.sizeByRoomDepth` in the team file: up to 4.5 m → 55", up to 6 m → 75", up to 7.5 m → 85", bigger → 100". The TV is never more than 55% of its wall (`tv.maxWallShare`); if it would be, the next size down is used. Types are matched by the inches in their name. **Always the largest that fits:** ignores the room depth |
 | Max. room depth = TV width × | 4.5 | A TV is used for rooms up to its width × this number deep. With 4.5, a 55" TV (1.24 m wide) covers rooms up to ~5.6 m, and a 100" (2.22 m) up to ~10 m |
 | TV bottom edge height | 100 cm | Height of the bottom of the TV above the wall's level. Uncheck to use the family's own height |
 | Min. clearance to doors/corners | 30 cm | Free space kept around doors, windows, openings and room corners |

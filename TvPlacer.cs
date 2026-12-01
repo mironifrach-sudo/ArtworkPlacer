@@ -264,13 +264,52 @@ internal class TvPlacer : WallFaces
 		Tuple<FamilySymbol, double, double> tuple = list3.Last();
 		if (_autoSize)
 		{
-			tuple = (spot.Depth.HasValue ? (list3.FirstOrDefault((Tuple<FamilySymbol, double, double> f) => f.Item2 * _depthFactor >= spot.Depth.Value) ?? list3.Last()) : list3.First());
+			tuple = (spot.Depth.HasValue ? (BySizeRule(list3, spot) ?? list3.FirstOrDefault((Tuple<FamilySymbol, double, double> f) => f.Item2 * _depthFactor >= spot.Depth.Value) ?? list3.Last()) : list3.First());
 		}
 		spot.Symbol = tuple.Item1;
 		spot.Width = tuple.Item2;
 		spot.Center = tuple.Item3;
 		spot.OnFace = FacePoint(g, value, tuple.Item3);
 		return value;
+	}
+
+	// Regla del equipo (tv.sizeByRoomDepth): el tamaño sale de la profundidad del room, la distancia de la TV a
+	// la pared de enfrente, sin pasar de una parte del muro (tv.maxWallShare). Los tipos se reconocen por las
+	// pulgadas de su nombre (55, 75, 85, 100). null si ningún tipo tiene pulgadas: se usa la regla vieja.
+	private static Tuple<FamilySymbol, double, double> BySizeRule(List<Tuple<FamilySymbol, double, double>> fits, TvSpot spot)
+	{
+		TvRules rules = TeamSettings.Current.Tv;
+		List<Tuple<Tuple<FamilySymbol, double, double>, int>> sized = fits.Select((Tuple<FamilySymbol, double, double> f) => Tuple.Create(f, Inches(f.Item1))).Where((Tuple<Tuple<FamilySymbol, double, double>, int> x) => x.Item2 > 0).ToList();
+		if (sized.Count == 0 || rules.SizeByDepth.Count == 0 || !spot.Depth.HasValue)
+		{
+			return null;
+		}
+		double depth = UnitUtils.ConvertFromInternalUnits(spot.Depth.Value, UnitTypeId.Meters);
+		int target = (rules.SizeByDepth.FirstOrDefault((TvSizeStep s) => depth <= s.UpToM) ?? rules.SizeByDepth.Last()).Inch;
+		double wall = spot.U1 - spot.U0;
+		List<Tuple<Tuple<FamilySymbol, double, double>, int>> onWall = sized.Where((Tuple<Tuple<FamilySymbol, double, double>, int> x) => x.Item1.Item2 <= wall * rules.MaxWallShare).ToList();
+		if (onWall.Count == 0)
+		{
+			onWall = sized.OrderBy((Tuple<Tuple<FamilySymbol, double, double>, int> x) => x.Item2).Take(1).ToList();
+		}
+		return (onWall.Where((Tuple<Tuple<FamilySymbol, double, double>, int> x) => x.Item2 <= target).OrderByDescending((Tuple<Tuple<FamilySymbol, double, double>, int> x) => x.Item2).FirstOrDefault()
+			?? onWall.OrderBy((Tuple<Tuple<FamilySymbol, double, double>, int> x) => x.Item2).First()).Item1;
+	}
+
+	// Las pulgadas de un tipo de TV: el primer número entre 30 y 150 del nombre del tipo, o de la familia
+	internal static int Inches(FamilySymbol s)
+	{
+		foreach (string text in new[] { s.Name, s.FamilyName })
+		{
+			foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text ?? "", "\\d+"))
+			{
+				if (int.TryParse(m.Value, out int n) && n >= 30 && n <= 150)
+				{
+					return n;
+				}
+			}
+		}
+		return 0;
 	}
 
 	private static bool TryCenter(List<Tuple<double, double>> free, double width, double mid, out double center)

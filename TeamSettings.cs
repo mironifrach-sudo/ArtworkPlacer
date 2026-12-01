@@ -95,6 +95,8 @@ public class TeamSettings
 		s.Tv.RoomDepthFactor = tv.Num("roomDepthFactor", s.Tv.RoomDepthFactor);
 		s.Tv.AutoSize = tv.Bool("autoSize", s.Tv.AutoSize);
 		s.Tv.DrywallOnly = tv.Bool("drywallOnly", s.Tv.DrywallOnly);
+		s.Tv.SizeByDepth = tv.Steps("sizeByRoomDepth", s.Tv.SizeByDepth);
+		s.Tv.MaxWallShare = tv.Num("maxWallShare", s.Tv.MaxWallShare);
 		Json logo = r.Obj("logo");
 		s.Logo.WidthCm = logo.Num("widthCm", s.Logo.WidthCm);
 		s.Logo.CenterHeightCm = logo.Num("centerHeightCm", s.Logo.CenterHeightCm);
@@ -138,6 +140,17 @@ public class TeamSettings
 		if (Tv.RoomDepthFactor <= 0.0)
 		{
 			throw new FormatException("tv.roomDepthFactor must be more than 0");
+		}
+		if (Tv.MaxWallShare <= 0.0 || Tv.MaxWallShare > 1.0)
+		{
+			throw new FormatException("tv.maxWallShare must be more than 0 and at most 1");
+		}
+		for (int i = 1; i < Tv.SizeByDepth.Count; i++)
+		{
+			if (Tv.SizeByDepth[i].UpToM <= Tv.SizeByDepth[i - 1].UpToM || Tv.SizeByDepth[i].Inch <= Tv.SizeByDepth[i - 1].Inch)
+			{
+				throw new FormatException("tv.sizeByRoomDepth must go from small rooms to big rooms, with bigger TVs each step");
+			}
 		}
 		if (Defaults.ArtworkAmount < 1 || Defaults.ArtworkAmount > 5)
 		{
@@ -229,6 +242,40 @@ public class TeamSettings
 			return result;
 		}
 
+		// [{"upToM": 4.5, "inch": 55}, ...]
+		public List<TvSizeStep> Steps(string key, List<TvSizeStep> fallback)
+		{
+			if (!TryGet(key, out object v))
+			{
+				return fallback;
+			}
+			if (v is string || !(v is IEnumerable list))
+			{
+				throw new FormatException(Name(key) + " must be a list like [{\"upToM\": 4.5, \"inch\": 55}, ...]");
+			}
+			List<TvSizeStep> steps = new List<TvSizeStep>();
+			foreach (object item in list)
+			{
+				if (!(item is Dictionary<string, object> d))
+				{
+					throw new FormatException(Name(key) + " must contain steps like {\"upToM\": 4.5, \"inch\": 55}");
+				}
+				Json step = new Json(d, Name(key));
+				double upTo = step.Num("upToM", -1.0);
+				int inch = (int)Math.Round(step.Num("inch", -1.0));
+				if (upTo <= 0.0 || inch <= 0)
+				{
+					throw new FormatException(Name(key) + ": every step needs upToM and inch, both more than 0");
+				}
+				steps.Add(new TvSizeStep { UpToM = upTo, Inch = inch });
+			}
+			if (steps.Count == 0)
+			{
+				throw new FormatException(Name(key) + " needs at least one step");
+			}
+			return steps;
+		}
+
 		public string[] Words(string key, string[] fallback)
 		{
 			if (!TryGet(key, out object v))
@@ -299,6 +346,25 @@ public class TvRules
 
 	// false: a TV can go on any solid wall (concrete, block, the inside of the facade), not only drywall
 	public bool DrywallOnly;
+
+	// TV size from the room depth (TV wall to the opposite wall): the first step the room fits in
+	public List<TvSizeStep> SizeByDepth = new List<TvSizeStep>
+	{
+		new TvSizeStep { UpToM = 4.5, Inch = 55 },
+		new TvSizeStep { UpToM = 6.0, Inch = 75 },
+		new TvSizeStep { UpToM = 7.5, Inch = 85 },
+		new TvSizeStep { UpToM = 99.0, Inch = 100 }
+	};
+
+	// The TV is at most this share of its wall's length, so it never looks squeezed in
+	public double MaxWallShare = 0.55;
+}
+
+public class TvSizeStep
+{
+	public double UpToM;
+
+	public int Inch;
 }
 
 public class LogoRules

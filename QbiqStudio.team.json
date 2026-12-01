@@ -18,7 +18,15 @@
     "clearanceCm": 30,
     "roomDepthFactor": 4.5,
     "autoSize": true,
-    "drywallOnly": false
+    "drywallOnly": false,
+    "_sizeHelp": "TV size by room depth (TV wall to the opposite wall, in meters): the first step the room fits in. Based on the farthest seat being no more than about 6 screen heights away. maxWallShare: the TV is at most this share of its wall, so it never looks squeezed in; if it would be, the next size down is used. TV types are matched by the inches in their name (55, 75, 85, 100).",
+    "sizeByRoomDepth": [
+      { "upToM": 4.5, "inch": 55 },
+      { "upToM": 6.0, "inch": 75 },
+      { "upToM": 7.5, "inch": 85 },
+      { "upToM": 99, "inch": 100 }
+    ],
+    "maxWallShare": 0.55
   },
 
   "logo": {
