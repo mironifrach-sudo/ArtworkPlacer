@@ -337,6 +337,25 @@ internal class TvPlacer : WallFaces
 		return familyInstance;
 	}
 
+	// Algunas familias de TV (QBIQ_FR_TV) tienen la pantalla hacia su "mano", no hacia su frente: giradas por
+	// el frente quedan perpendiculares al muro. Si lo visible queda más largo hacia el room que a lo largo del
+	// muro, se gira 90° para que la mano (la pantalla) mire al room. Esto corrige también la medida del ancho.
+	protected override void OrientUnhosted(FamilyInstance fi, XYZ origin, XYZ faceN)
+	{
+		_doc.Regenerate();
+		Box box = PieceBox(fi);
+		if (box == null || box.V1 - box.V0 <= (box.U1 - box.U0) * 1.5)
+		{
+			return;
+		}
+		double angle = fi.HandOrientation.AngleOnPlaneTo(faceN, XYZ.BasisZ);
+		if (Math.Abs(angle) > 1E-06)
+		{
+			ElementTransformUtils.RotateElement(_doc, fi.Id, Line.CreateBound(origin, origin + XYZ.BasisZ), angle);
+			_doc.Regenerate();
+		}
+	}
+
 	private XYZ FacePoint(WallGeom g, Side side, double u)
 	{
 		XYZ xYZ = _p0 + _d * u + _n * side.V;

@@ -409,11 +409,17 @@ internal abstract class WallFaces
 			{
 				ElementTransformUtils.RotateElement(_doc, familyInstance.Id, Line.CreateBound(xYZ, xYZ + XYZ.BasisZ), num);
 			}
+			OrientUnhosted(familyInstance, xYZ, faceN);
 			return familyInstance;
 		}
 		default:
 			return null;
 		}
+	}
+
+	// Una familia sin anfitrión ya girada con su frente hacia el room: las subclases pueden corregir más
+	protected virtual void OrientUnhosted(FamilyInstance fi, XYZ origin, XYZ faceN)
+	{
 	}
 
 	protected static double DefaultElevation(FamilySymbol sym)
