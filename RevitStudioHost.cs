@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using Autodesk.Revit.DB;
@@ -310,6 +311,43 @@ internal class RevitStudioHost : IStudioHost
 	private readonly Dictionary<string, double> _placerGap = new Dictionary<string, double>();
 
 	private const string ZoneKey = "zone:";
+
+	// Lo que ya está en el modelo: TVs y artwork colocados antes (por Room Studio o a mano)
+	private class ExistingPiece
+	{
+		public int Key;
+
+		public long Id;
+
+		public long LevelId;
+
+		public long RoomId;
+
+		public bool Tv;
+
+		public Point Center;
+
+		public Vector Along;
+
+		public Vector Normal;
+
+		public double Width;
+
+		public string Label;
+	}
+
+	private readonly List<ExistingPiece> _existing = new List<ExistingPiece>();
+
+	// Piezas existentes marcadas para borrar al colocar (ids de elemento)
+	private readonly HashSet<long> _removeExisting = new HashSet<long>();
+
+	private bool _existingCollected;
+
+	// Claves de marcador de las piezas existentes: lejos de las del plan (positivas chicas) y de las TVs (negativas)
+	private const int ExistingKeyBase = 1500000000;
+
+	// El muro elegido para la TV de cada room al moverla: sobrevive a los cambios de opciones y se guarda
+	private readonly Dictionary<long, Tuple<long, int>> _tvChoice = new Dictionary<long, Tuple<long, int>>();
 
 	public RevitStudioHost(UIDocument uidoc, string revitVersion, DesignLayout layout = null)
 	{
@@ -1680,6 +1718,7 @@ internal class RevitStudioHost : IStudioHost
 			{
 				_roomZone[kv.Key] = kv.Value;
 			}
+			CollectExisting();
 			_started = true;
 		}
 		_placers.Clear();
@@ -1735,6 +1774,12 @@ internal class RevitStudioHost : IStudioHost
 	{
 		_tvPlans.Remove(roomId);
 		_roomProblems.Remove(roomId);
+		// Ya hay una TV en este room: se deja como está y no se planifica otra
+		if (HasExistingTv(roomId))
+		{
+			SyncTvFaces(roomId);
+			return;
+		}
 		FoundRoom found = _virtual.TryGetValue(roomId, out var rebuilt) ? rebuilt : RoomScope.Found(_rooms[roomId], _boundary);
 		if (found.Walls.Count == 0)
 		{
@@ -1756,6 +1801,15 @@ internal class RevitStudioHost : IStudioHost
 		if (preferred >= 0)
 		{
 			target.Current = preferred;
+		}
+		// El muro al que el usuario movió la TV, si todavía sirve
+		if (_tvChoice.TryGetValue(roomId, out Tuple<long, int> choice))
+		{
+			int chosen = target.Spots.FindIndex((TvSpot s) => s.Wall.Id.Value == choice.Item1 && s.Sign == choice.Item2 && SpotAllowed(roomId, s));
+			if (chosen >= 0)
+			{
+				target.Current = chosen;
+			}
 		}
 		if (target.Current < 0)
 		{
@@ -2091,6 +2145,10 @@ internal class RevitStudioHost : IStudioHost
 				break;
 			}
 		}
+		if (target.Chosen != null)
+		{
+			_tvChoice[roomId] = Tuple.Create(target.Chosen.Wall.Id.Value, target.Chosen.Sign);
+		}
 		SyncTvFaces(roomId);
 		return State(null);
 	}
@@ -2314,6 +2372,11 @@ internal class RevitStudioHost : IStudioHost
 		{
 			result.Uses[id] = RoomUse.Artwork;
 		}
+		result.Markers.AddRange(_existing.Select(ExistingMarker));
+		foreach (ExistingPiece e in _existing.Where((ExistingPiece e) => e.Tv && e.RoomId != 0 && !_removeExisting.Contains(e.Id)))
+		{
+			result.Uses[e.RoomId] = RoomUse.Tv;
+		}
 		return result;
 	}
 
@@ -2418,9 +2481,370 @@ internal class RevitStudioHost : IStudioHost
 		};
 	}
 
-	public void Place(HashSet<int> skipped)
+	// ---- Piezas que ya están en el modelo ----
+
+	// TVs y artwork del modelo, cada uno en su nivel y su room (las muestras de las secciones Artwork_* no cuentan)
+	private void CollectExisting()
+	{
+		if (_existingCollected)
+		{
+			return;
+		}
+		_existingCollected = true;
+		HashSet<long> artSymbols = new HashSet<long>(ArtTypes.Select((TypeItem t) => t.Id));
+		HashSet<ElementId> library = AlignHeightsCommand.LibraryPieces(_doc);
+		Dictionary<long, PlanLevel> levels = new Dictionary<long, PlanLevel>();
+		foreach (PlanLevel l in Levels)
+		{
+			levels[l.Id] = l;
+		}
+		HashSet<long> planWalls = new HashSet<long>(_faces.Select((FaceState f) => f.Face.Wall.Id.Value));
+		foreach (FamilyInstance fi in new FilteredElementCollector(_doc).OfClass(typeof(FamilyInstance)).WhereElementIsNotElementType().Cast<FamilyInstance>())
+		{
+			if (fi.Symbol == null || library.Contains(fi.Id))
+			{
+				continue;
+			}
+			string family = fi.Symbol.FamilyName ?? "";
+			if (family.IndexOf("logo", StringComparison.OrdinalIgnoreCase) >= 0)
+			{
+				continue;
+			}
+			string comments = fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString();
+			bool tv = comments == "TvPlacer" || PlaceTvCommand.LooksLikeTv(family);
+			bool art = !tv && (comments == "ArtworkPlacer" || artSymbols.Contains(fi.Symbol.Id.Value) || PlaceArtworkCommand.LooksLikeArtwork(family));
+			if (!tv && !art)
+			{
+				continue;
+			}
+			BoundingBoxXYZ bb = fi.get_BoundingBox(null);
+			if (bb == null || !levels.TryGetValue(LevelIdOf(fi), out PlanLevel level))
+			{
+				continue;
+			}
+			XYZ size = bb.Max - bb.Min;
+			Point at = new Point((bb.Min.X + bb.Max.X) / 2.0, (bb.Min.Y + bb.Max.Y) / 2.0);
+			XYZ along = (fi.Host is Wall wall && wall.Location is LocationCurve { Curve: Line line }) ? line.Direction : fi.HandOrientation;
+			along = new XYZ(along.X, along.Y, 0.0);
+			along = (along.GetLength() < 1E-06) ? XYZ.BasisX : along.Normalize();
+			XYZ normal = new XYZ(0.0 - along.Y, along.X, 0.0);
+			if (normal.DotProduct(fi.FacingOrientation) < 0.0)
+			{
+				normal = normal.Negate();
+			}
+			PlanRoom room = level.Rooms.FirstOrDefault((PlanRoom r) => r.Loops.Count > 0 && Inside(r.Loops[0], at));
+			// Fuera de los rooms solo cuenta si cuelga de un muro del plano (no las muestras sueltas del template)
+			if (room == null && !(fi.Host is Wall hostWall && planWalls.Contains(hostWall.Id.Value)))
+			{
+				continue;
+			}
+			_existing.Add(new ExistingPiece
+			{
+				Key = ExistingKeyBase + _existing.Count,
+				Id = fi.Id.Value,
+				LevelId = level.Id,
+				RoomId = room?.Id ?? 0,
+				Tv = tv,
+				Center = at,
+				Along = V(along),
+				Normal = V(normal),
+				Width = Math.Max(Math.Abs(size.X * along.X) + Math.Abs(size.Y * along.Y), 0.3),
+				Label = family + " : " + fi.Symbol.Name
+			});
+		}
+	}
+
+	private static long LevelIdOf(FamilyInstance fi)
+	{
+		if (fi.LevelId != null && fi.LevelId != ElementId.InvalidElementId)
+		{
+			return fi.LevelId.Value;
+		}
+		if (fi.Host is Wall wall)
+		{
+			return wall.LevelId.Value;
+		}
+		ElementId level = fi.get_Parameter(BuiltInParameter.INSTANCE_SCHEDULE_ONLY_LEVEL_PARAM)?.AsElementId();
+		return (level != null && level != ElementId.InvalidElementId) ? level.Value : -1;
+	}
+
+	private static bool Inside(Point[] poly, Point p)
+	{
+		bool inside = false;
+		for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+		{
+			if ((poly[i].Y > p.Y) != (poly[j].Y > p.Y) && p.X < (poly[j].X - poly[i].X) * (p.Y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X)
+			{
+				inside = !inside;
+			}
+		}
+		return inside;
+	}
+
+	private bool HasExistingTv(long roomId)
+	{
+		return roomId != 0 && _existing.Any((ExistingPiece e) => e.Tv && e.RoomId == roomId && !_removeExisting.Contains(e.Id));
+	}
+
+	private PlanMarker ExistingMarker(ExistingPiece e)
+	{
+		return new PlanMarker
+		{
+			Key = e.Key,
+			LevelId = e.LevelId,
+			RoomId = e.RoomId,
+			Use = e.Tv ? RoomUse.Tv : RoomUse.Artwork,
+			Center = e.Center,
+			Along = e.Along,
+			Normal = e.Normal,
+			Width = e.Width,
+			Label = (e.Tv ? "Existing TV: " : "Existing: ") + e.Label,
+			Existing = true,
+			Skipped = _removeExisting.Contains(e.Id)
+		};
+	}
+
+	public PreviewResult ToggleExisting(int markerKey)
+	{
+		ExistingPiece e = _existing.FirstOrDefault((ExistingPiece x) => x.Key == markerKey);
+		if (e == null || _req == null)
+		{
+			return State(null);
+		}
+		bool remove = !_removeExisting.Remove(e.Id);
+		if (remove)
+		{
+			_removeExisting.Add(e.Id);
+		}
+		// Sin la TV vieja, un room de TV recibe una nueva (y al revés)
+		if (e.Tv && e.RoomId != 0 && IsTv(e.RoomId))
+		{
+			InTransaction(delegate
+			{
+				PlanTv(e.RoomId);
+			});
+		}
+		if (!remove)
+		{
+			return State(null);
+		}
+		return State(e.Tv ? "This TV will be deleted when you place. If the room is a TV room, a new TV is planned. Click it again to keep it." : "This piece will be deleted when you place. Click it again to keep it.");
+	}
+
+	// ---- Guardar y recuperar el plan ----
+
+	// Una cara se reconoce por su muro, su lado, su room y dónde empieza (al centímetro)
+	private static string FaceId(FaceState f)
+	{
+		return string.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2}:{3}", f.Face.Wall.Id.Value, f.Face.Sign, f.RoomId, (long)Math.Round(f.Face.U0 * 30.48));
+	}
+
+	public PlanSnapshot Snapshot()
+	{
+		PlanSnapshot snap = new PlanSnapshot();
+		Dictionary<int, string> ids = new Dictionary<int, string>();
+		foreach (FaceState f in _faces)
+		{
+			ids[f.Key] = FaceId(f);
+		}
+		foreach (FaceState f in _faces.Where((FaceState f) => f.On))
+		{
+			(f.Suggested ? snap.Suggested : snap.On).Add(ids[f.Key]);
+		}
+		snap.ArtRooms.AddRange(_artRooms);
+		foreach (KeyValuePair<Tuple<int, int>, double> kv in _pins)
+		{
+			if (ids.TryGetValue(kv.Key.Item1, out string id))
+			{
+				snap.Pins[id + "#" + kv.Key.Item2.ToString(CultureInfo.InvariantCulture)] = kv.Value;
+			}
+		}
+		foreach (KeyValuePair<int, List<WallPlacer.Piece>> kv in _manual)
+		{
+			if (kv.Value.Count > 0 && ids.TryGetValue(kv.Key, out string id))
+			{
+				snap.Manual[id] = kv.Value.Select((WallPlacer.Piece p) => p.Center).ToList();
+			}
+		}
+		foreach (KeyValuePair<long, Tuple<long, int>> kv in _tvChoice)
+		{
+			snap.TvWalls[kv.Key] = kv.Value.Item1.ToString(CultureInfo.InvariantCulture) + ":" + kv.Value.Item2.ToString(CultureInfo.InvariantCulture);
+		}
+		snap.AccentOn.AddRange(_accentOn.Where(ids.ContainsKey).Select((int k) => ids[k]));
+		snap.AccentOff.AddRange(_accentOff.Where(ids.ContainsKey).Select((int k) => ids[k]));
+		snap.LogoOn.AddRange(_logoOn.Where(ids.ContainsKey).Select((int k) => ids[k]));
+		snap.LogoAutoOff = _logoAutoOff;
+		snap.RemoveExisting.AddRange(_removeExisting);
+		return snap;
+	}
+
+	// Vuelve a poner el plan guardado; lo que ya no existe en el modelo (un muro cambiado) se deja afuera
+	public PreviewResult Restore(PlanSnapshot snap)
+	{
+		if (_req == null || snap == null)
+		{
+			return null;
+		}
+		Dictionary<string, FaceState> byId = new Dictionary<string, FaceState>();
+		foreach (FaceState f in _faces)
+		{
+			byId[FaceId(f)] = f;
+		}
+		int missing = 0;
+		foreach (long id in snap.ArtRooms.Where(HasRoom))
+		{
+			_artRooms.Add(id);
+		}
+		_accentOn.Clear();
+		_accentOff.Clear();
+		_logoOn.Clear();
+		foreach (string id in snap.AccentOn)
+		{
+			if (byId.TryGetValue(id, out FaceState f))
+			{
+				_accentOn.Add(f.Key);
+			}
+		}
+		foreach (string id in snap.AccentOff)
+		{
+			if (byId.TryGetValue(id, out FaceState f))
+			{
+				_accentOff.Add(f.Key);
+			}
+		}
+		foreach (string id in snap.LogoOn)
+		{
+			if (byId.TryGetValue(id, out FaceState f))
+			{
+				_logoOn.Add(f.Key);
+			}
+		}
+		_logoAutoOff = snap.LogoAutoOff;
+		HashSet<long> existingIds = new HashSet<long>(_existing.Select((ExistingPiece e) => e.Id));
+		_removeExisting.Clear();
+		foreach (long id in snap.RemoveExisting.Where(existingIds.Contains))
+		{
+			_removeExisting.Add(id);
+		}
+		foreach (KeyValuePair<long, string> kv in snap.TvWalls)
+		{
+			string[] parts = (kv.Value ?? "").Split(':');
+			if (parts.Length == 2 && long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long wallId) && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sign))
+			{
+				_tvChoice[kv.Key] = Tuple.Create(wallId, sign);
+			}
+		}
+		InTransaction(delegate
+		{
+			// Primero las TVs (su muro no lleva arte), después las caras con arte, las piezas movidas y las agregadas
+			_uses.Keys.Where(IsTv).ToList().ForEach(PlanTv);
+			foreach (Tuple<List<string>, bool> group in new[] { Tuple.Create(snap.On, false), Tuple.Create(snap.Suggested, true) })
+			{
+				foreach (string id in group.Item1)
+				{
+					if (!byId.TryGetValue(id, out FaceState f) || !Allowed(f) || f.TvWall || IsLogo(f))
+					{
+						missing++;
+						continue;
+					}
+					f.On = true;
+					f.Suggested = group.Item2;
+				}
+			}
+			foreach (KeyValuePair<string, double> kv in snap.Pins)
+			{
+				int hash = kv.Key.LastIndexOf('#');
+				if (hash > 0 && byId.TryGetValue(kv.Key.Substring(0, hash), out FaceState f) && f.On && int.TryParse(kv.Key.Substring(hash + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+				{
+					_pins[Tuple.Create(f.Key, index)] = kv.Value;
+				}
+			}
+			foreach (KeyValuePair<string, List<double>> kv in snap.Manual)
+			{
+				if (byId.TryGetValue(kv.Key, out FaceState f) && f.On)
+				{
+					kv.Value.ForEach(delegate(double u)
+					{
+						AddManualAt(f, u);
+					});
+				}
+			}
+			WallsWithArt().ForEach(ReplanWall);
+		});
+		return State((missing > 0) ? $"Opened the plan saved in this project. {missing} saved wall(s) can't take artwork anymore (the model changed, or a TV uses them), so they were left out." : "Opened the plan saved in this project.");
+	}
+
+	// Una pieza agregada a mano, otra vez en su lugar (se planifica en el tramo libre que la contiene)
+	private void AddManualAt(FaceState f, double u)
+	{
+		string key = CollectionOf(f.RoomId);
+		WallPlacer placer = PlacerFor(key);
+		if (placer == null)
+		{
+			return;
+		}
+		double gap = GapOf(key);
+		if (!_manual.TryGetValue(f.Key, out List<WallPlacer.Piece> list))
+		{
+			list = new List<WallPlacer.Piece>();
+			_manual[f.Key] = list;
+		}
+		Tuple<double, double> segment = FreeOf(f, list.Select((WallPlacer.Piece m) => Tuple.Create(m.Center - m.Width / 2.0 - gap, m.Center + m.Width / 2.0 + gap)))
+			.FirstOrDefault((Tuple<double, double> x) => x.Item1 <= u && u <= x.Item2);
+		if (segment == null)
+		{
+			return;
+		}
+		FaceRanges ranges = new FaceRanges();
+		ranges.Add(f.Face.Wall.Id, f.Face.Sign, segment.Item1, segment.Item2);
+		placer.Ranges = ranges;
+		WallPlacer.Piece piece = placer.Plan(f.Face.Wall, new List<int> { f.Face.Sign }, new List<string>()).OrderBy((WallPlacer.Piece p) => Math.Abs(p.Center - u)).FirstOrDefault();
+		if (piece == null)
+		{
+			return;
+		}
+		double lo = segment.Item1 + piece.Width / 2.0;
+		double hi = segment.Item2 - piece.Width / 2.0;
+		double target = (lo <= hi) ? Math.Max(lo, Math.Min(hi, u)) : piece.Center;
+		piece.OnFace = piece.OnFace + piece.Along * (target - piece.Center);
+		piece.Center = target;
+		list.Add(piece);
+	}
+
+	// Borra el plan (muros, piezas movidas o agregadas, accent, logo, TVs movidas) y vuelve a sugerir
+	public PreviewResult StartOver()
+	{
+		if (_req == null)
+		{
+			return null;
+		}
+		List<Wall> walls = WallsWithArt();
+		foreach (FaceState f in _faces)
+		{
+			f.On = false;
+			f.Suggested = false;
+		}
+		_pins.Clear();
+		_manual.Clear();
+		_artRooms.Clear();
+		_accentOn.Clear();
+		_accentOff.Clear();
+		_logoOn.Clear();
+		_logoAutoOff = false;
+		_tvChoice.Clear();
+		_removeExisting.Clear();
+		InTransaction(delegate
+		{
+			_uses.Keys.Where(IsTv).ToList().ForEach(PlanTv);
+			walls.ForEach(ReplanWall);
+		});
+		return Suggest();
+	}
+
+	public bool Place(HashSet<int> skipped)
 	{
 		List<ElementId> placed = new List<ElementId>();
+		int removed = 0;
 		List<string> notes = new List<string>();
 		int tvs = 0;
 		int arts = 0;
@@ -2436,6 +2860,23 @@ internal class RevitStudioHost : IStudioHost
 			PlaceArtworkCommand.SwallowWarnings(t);
 			t.Start();
 			Activate(AllSymbols());
+			// Lo que el usuario marcó para borrar (piezas que ya estaban en el modelo)
+			foreach (long id in _removeExisting.ToList())
+			{
+				using SubTransaction sub = new SubTransaction(_doc);
+				sub.Start();
+				try
+				{
+					_doc.Delete(new ElementId(id));
+					removed++;
+					sub.Commit();
+				}
+				catch (Exception ex)
+				{
+					sub.RollBack();
+					notes.Add("Deleting an existing piece: " + ex.Message);
+				}
+			}
 			// Primero los accent walls: si hay que cortar un muro, lo que va encima se reubica en su tramo
 			foreach (FaceState f in accentFaces)
 			{
@@ -2475,7 +2916,7 @@ internal class RevitStudioHost : IStudioHost
 		if (status != TransactionStatus.Committed)
 		{
 			TaskDialog.Show("Room Studio", "Revit didn't accept the changes, so nothing was placed. Try again with fewer rooms, or check the model for errors.");
-			return;
+			return false;
 		}
 		if (placed.Count > 0)
 		{
@@ -2483,11 +2924,12 @@ internal class RevitStudioHost : IStudioHost
 		}
 		TaskDialog dialog = new TaskDialog("Room Studio")
 		{
-			MainInstruction = $"Placed {tvs} TV(s), {arts} artwork piece(s)" + ((logos > 0) ? $", {logos} logo(s)" : "") + ((accents > 0) ? $" and {accents} accent wall(s)." : "."),
+			MainInstruction = $"Placed {tvs} TV(s), {arts} artwork piece(s)" + ((logos > 0) ? $", {logos} logo(s)" : "") + ((accents > 0) ? $" and {accents} accent wall(s)." : ".") + ((removed > 0) ? $" Deleted {removed} existing piece(s)." : ""),
 			MainContent = (notes.Count == 0) ? "Everything from the plan is in the model and selected, so you can review it." : $"{notes.Count} item(s) couldn't be placed (see details). The rest are selected.",
 			ExpandedContent = string.Join("\n", notes)
 		};
 		dialog.Show();
+		return true;
 
 		void Try(string label, Func<FamilyInstance> act, ref int count)
 		{

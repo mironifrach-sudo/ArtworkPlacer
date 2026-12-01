@@ -19,6 +19,9 @@ Revit 2024 add-in that automatically places artwork on walls and TVs in meeting 
 - **TVs:** click a TV to move it to the next wall that fits, or click a dashed wall in the room to move it there.
 - **Drywall only** (on by default): pieces go only on wall faces whose finish on that side is gypsum, drywall, plasterboard, GWB, sheetrock or גבס (or whose wall type name says so). Core walls are the exception.
 - The plan updates live. **Place in model** places exactly what's shown, as a single Undo, and selects the new pieces.
+- **Your plan is kept in the project:** walls you picked or took off, pieces you dragged or added with `+`, where you moved each TV, accent walls and logo walls. Room Studio reopens exactly as you left it instead of making new suggestions. It's saved when you close the window, or any time with **Save to project** (Ctrl+S). Save the Revit file afterwards, like any other change. **Start over** clears the plan and suggests again.
+- **What's already in the model** shows in grey: TVs and artwork placed earlier, by Room Studio or by hand. A room that already has a TV doesn't get another one. Click a grey piece to delete it when you place (it turns into a red outline; click again to keep it). Delete a room's old TV and a new one is planned if the room is a TV room.
+- After **Place in model**, the plan starts empty next time: what you placed is now in the model, so it shows in grey.
 
 ## Place Artwork
 

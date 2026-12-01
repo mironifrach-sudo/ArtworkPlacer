@@ -49,6 +49,8 @@ public class StudioCommand : IExternalCommand
 				}
 				ApplyTeamRules(settings, host);
 				StudioWindow window = new StudioWindow(host, settings);
+				// "Save to project" escribe en el RVT sin cerrar la ventana
+				window.SaveToProject = () => Remember(doc, settings, out string error) ? null : error;
 				// Ventana hija de Revit: flota delante del modelo y se centra sobre él
 				new System.Windows.Interop.WindowInteropHelper(window).Owner = commandData.Application.MainWindowHandle;
 				window.WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner;
@@ -82,13 +84,20 @@ public class StudioCommand : IExternalCommand
 				{
 					return Result.Cancelled;
 				}
-				host.Place(window.Skipped);
+				// Lo colocado ya está en el modelo: la próxima vez se ve como existente y el plan arranca vacío
+				if (host.Place(window.Skipped))
+				{
+					settings.Plan = new PlanSnapshot { Source = settings.DesignJson ?? "" };
+				}
 				return Result.Succeeded;
 			}
 		}
 		finally
 		{
-			Remember(doc, settings);
+			if (!Remember(doc, settings, out string error))
+			{
+				TaskDialog.Show("Room Studio", "Room Studio couldn't save your plan and choices in this project, so they'll be lost when Revit closes.\n\n" + error);
+			}
 		}
 	}
 
@@ -129,23 +138,26 @@ public class StudioCommand : IExternalCommand
 		settings.TvAutoSize = team.Tv.AutoSize;
 	}
 
-	// Guarda en el RVT solo si algo cambió; si el modelo no se puede modificar, queda en la sesión
-	private static void Remember(Document doc, StudioSettings settings)
+	// Guarda en el RVT solo si algo cambió. false (con el motivo) si no se pudo: sigue en la sesión
+	private static bool Remember(Document doc, StudioSettings settings, out string error)
 	{
+		error = null;
 		if (!doc.IsValidObject)
 		{
-			return;
+			return true;
 		}
 		string docKey = DocKey(doc);
 		string json = ProjectMemory.From(settings).ToJson();
 		if (_stored.TryGetValue(docKey, out string old) && old == json)
 		{
-			return;
+			return true;
 		}
-		if (ProjectStore.Write(doc, json, out _))
+		if (!ProjectStore.Write(doc, json, out error))
 		{
-			_stored[docKey] = json;
+			return false;
 		}
+		_stored[docKey] = json;
+		return true;
 	}
 
 	private static void WarnIfTeamRulesBroken()

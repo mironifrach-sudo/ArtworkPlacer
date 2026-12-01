@@ -47,6 +47,8 @@ public class ProjectMemory
 
 	public HashSet<long> TvChecked = new HashSet<long>();
 
+	public PlanSnapshot Plan;
+
 	// Keys present in the stored JSON: only those overwrite the team defaults when loading
 	private readonly HashSet<string> _present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -70,7 +72,8 @@ public class ProjectMemory
 			RoomCollections = new Dictionary<long, string>(s.RoomCollections),
 			RoomZones = new Dictionary<long, ArtZone>(s.RoomZones),
 			ArtChecked = new HashSet<long>(s.ArtChecked),
-			TvChecked = new HashSet<long>(s.TvChecked)
+			TvChecked = new HashSet<long>(s.TvChecked),
+			Plan = s.Plan
 		};
 	}
 
@@ -93,6 +96,7 @@ public class ProjectMemory
 		if (Has("roomZones")) s.RoomZones = new Dictionary<long, ArtZone>(RoomZones);
 		if (Has("artChecked")) s.ArtChecked = new HashSet<long>(ArtChecked);
 		if (Has("tvChecked")) s.TvChecked = new HashSet<long>(TvChecked);
+		if (Has("plan") && Plan != null) s.Plan = Plan;
 	}
 
 	private bool Has(string key)
@@ -122,7 +126,8 @@ public class ProjectMemory
 			["roomCollections"] = RoomCollections.OrderBy((KeyValuePair<long, string> kv) => kv.Key).ToDictionary((KeyValuePair<long, string> kv) => Key(kv.Key), (KeyValuePair<long, string> kv) => (object)kv.Value),
 			["roomZones"] = RoomZones.OrderBy((KeyValuePair<long, ArtZone> kv) => kv.Key).ToDictionary((KeyValuePair<long, ArtZone> kv) => Key(kv.Key), (KeyValuePair<long, ArtZone> kv) => (object)kv.Value.ToString()),
 			["artChecked"] = ArtChecked.OrderBy((long id) => id).ToArray(),
-			["tvChecked"] = TvChecked.OrderBy((long id) => id).ToArray()
+			["tvChecked"] = TvChecked.OrderBy((long id) => id).ToArray(),
+			["plan"] = (Plan == null) ? null : PlanToJson(Plan)
 		};
 		return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(d);
 	}
@@ -174,12 +179,89 @@ public class ProjectMemory
 			m.RoomZones = Map(d, "roomZones", (object v) => (v is string s && Enum.TryParse(s, out ArtZone z)) ? new ArtZone?(z) : null);
 			m.ArtChecked = Ids(d, "artChecked");
 			m.TvChecked = Ids(d, "tvChecked");
+			m.Plan = (Get(d, "plan") is Dictionary<string, object> plan) ? PlanFromJson(plan) : null;
 			return m;
 		}
 		catch
 		{
 			return null;
 		}
+	}
+
+	private static Dictionary<string, object> PlanToJson(PlanSnapshot p)
+	{
+		return new Dictionary<string, object>
+		{
+			["source"] = p.Source ?? "",
+			["on"] = p.On.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
+			["suggested"] = p.Suggested.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
+			["artRooms"] = p.ArtRooms.Distinct().OrderBy((long id) => id).ToArray(),
+			["pins"] = p.Pins.OrderBy((KeyValuePair<string, double> kv) => kv.Key, StringComparer.Ordinal).ToDictionary((KeyValuePair<string, double> kv) => kv.Key, (KeyValuePair<string, double> kv) => (object)Math.Round(kv.Value, 4)),
+			["manual"] = p.Manual.Where((KeyValuePair<string, List<double>> kv) => kv.Value.Count > 0).OrderBy((KeyValuePair<string, List<double>> kv) => kv.Key, StringComparer.Ordinal).ToDictionary((KeyValuePair<string, List<double>> kv) => kv.Key, (KeyValuePair<string, List<double>> kv) => (object)kv.Value.Select((double u) => Math.Round(u, 4)).ToArray()),
+			["tvWalls"] = p.TvWalls.OrderBy((KeyValuePair<long, string> kv) => kv.Key).ToDictionary((KeyValuePair<long, string> kv) => Key(kv.Key), (KeyValuePair<long, string> kv) => (object)kv.Value),
+			["accentOn"] = p.AccentOn.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
+			["accentOff"] = p.AccentOff.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
+			["logoOn"] = p.LogoOn.Distinct().OrderBy((string k) => k, StringComparer.Ordinal).ToArray(),
+			["logoAutoOff"] = p.LogoAutoOff,
+			["removeExisting"] = p.RemoveExisting.Distinct().OrderBy((long id) => id).ToArray()
+		};
+	}
+
+	private static PlanSnapshot PlanFromJson(Dictionary<string, object> d)
+	{
+		PlanSnapshot p = new PlanSnapshot
+		{
+			Source = Str(d, "source") ?? "",
+			On = Strings(d, "on"),
+			Suggested = Strings(d, "suggested"),
+			ArtRooms = Ids(d, "artRooms").ToList(),
+			AccentOn = Strings(d, "accentOn"),
+			AccentOff = Strings(d, "accentOff"),
+			LogoOn = Strings(d, "logoOn"),
+			LogoAutoOff = Get(d, "logoAutoOff") is bool off && off,
+			RemoveExisting = Ids(d, "removeExisting").ToList(),
+			TvWalls = Map(d, "tvWalls", (object v) => v as string)
+		};
+		if (Get(d, "pins") is Dictionary<string, object> pins)
+		{
+			foreach (KeyValuePair<string, object> kv in pins)
+			{
+				if (IsNumber(kv.Value))
+				{
+					p.Pins[kv.Key] = Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
+				}
+			}
+		}
+		if (Get(d, "manual") is Dictionary<string, object> manual)
+		{
+			foreach (KeyValuePair<string, object> kv in manual)
+			{
+				if (kv.Value is IEnumerable list && !(kv.Value is string))
+				{
+					List<double> us = list.Cast<object>().Where(IsNumber).Select((object v) => Convert.ToDouble(v, CultureInfo.InvariantCulture)).ToList();
+					if (us.Count > 0)
+					{
+						p.Manual[kv.Key] = us;
+					}
+				}
+			}
+		}
+		return p;
+	}
+
+	private static bool IsNumber(object v)
+	{
+		return v is int || v is long || v is decimal || v is double;
+	}
+
+	private static List<string> Strings(Dictionary<string, object> d, string key)
+	{
+		List<string> result = new List<string>();
+		if (Get(d, key) is IEnumerable list && !(list is string))
+		{
+			result.AddRange(list.OfType<string>());
+		}
+		return result;
 	}
 
 	private static string Key(long id)

@@ -122,6 +122,9 @@ public class PlanMarker
 	public bool CanMove;
 
 	public bool Manual;
+
+	// Ya está en el modelo (no lo planificó Room Studio). Skipped = se borra al colocar
+	public bool Existing;
 }
 
 public class PlanFace
@@ -290,6 +293,52 @@ public interface IStudioHost
 	PreviewResult AddPiece(int faceKey);
 
 	PreviewResult RemovePiece(int markerKey);
+
+	// Lo planificado, con claves que sobreviven a cerrar y abrir (se guarda en el proyecto)
+	PlanSnapshot Snapshot();
+
+	PreviewResult Restore(PlanSnapshot snapshot);
+
+	PreviewResult StartOver();
+
+	// Una pieza que ya está en el modelo: marcarla (o desmarcarla) para borrarla al colocar
+	PreviewResult ToggleExisting(int markerKey);
+}
+
+// The plan as the user left it, with keys that survive closing Room Studio and Revit:
+// faces by wall, side, room and where they start; TVs by wall and side; existing pieces by element id.
+public class PlanSnapshot
+{
+	// Design JSON path the plan was made on ("" = Revit rooms). A plan made on other rooms isn't restored
+	public string Source = "";
+
+	// Faces with artwork picked by hand, and faces with artwork from the suggestions
+	public List<string> On = new List<string>();
+
+	public List<string> Suggested = new List<string>();
+
+	// Rooms switched to Artwork by hand (also lets private offices hold artwork)
+	public List<long> ArtRooms = new List<long>();
+
+	// Dragged pieces: "face#index" -> position along the wall (feet)
+	public Dictionary<string, double> Pins = new Dictionary<string, double>();
+
+	// Pieces added with "+": face -> positions along the wall (feet)
+	public Dictionary<string, List<double>> Manual = new Dictionary<string, List<double>>();
+
+	// TV moved to another wall: room -> "wallId:side"
+	public Dictionary<long, string> TvWalls = new Dictionary<long, string>();
+
+	public List<string> AccentOn = new List<string>();
+
+	public List<string> AccentOff = new List<string>();
+
+	public List<string> LogoOn = new List<string>();
+
+	public bool LogoAutoOff;
+
+	// Pieces already in the model that are marked to be deleted when placing
+	public List<long> RemoveExisting = new List<long>();
 }
 
 public class StudioSettings
@@ -342,4 +391,7 @@ public class StudioSettings
 
 	// El JSON del diseño de este proyecto (se guarda en el RVT con el resto de la memoria del proyecto)
 	public string DesignJson;
+
+	// Lo planificado en el plano (muros, piezas, TVs, accent, logo); null = nunca se planificó
+	public PlanSnapshot Plan;
 }

@@ -100,7 +100,7 @@ public class AlignHeightsCommand : IExternalCommand
 		}
 	}
 
-	private static HashSet<ElementId> LibraryPieces(Document doc)
+	internal static HashSet<ElementId> LibraryPieces(Document doc)
 	{
 		HashSet<ElementId> hashSet = new HashSet<ElementId>();
 		foreach (ViewSection item in from ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection))

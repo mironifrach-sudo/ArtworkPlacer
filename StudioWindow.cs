@@ -129,6 +129,13 @@ public class StudioWindow : Window
 
 	private readonly Button _placeButton = new Button { Content = "Place in model", IsDefault = true, IsEnabled = false, Padding = new Thickness(18.0, 8.0, 18.0, 8.0) };
 
+	private readonly Button _saveButton = new Button { Content = "Save to project", Padding = new Thickness(16.0, 8.0, 16.0, 8.0), ToolTip = "Keep this plan and these choices inside the Revit project (Ctrl+S). Save the Revit file afterwards." };
+
+	private readonly Button _startOverButton = new Button { Content = "Start over", Padding = new Thickness(14.0, 8.0, 14.0, 8.0), ToolTip = "Clear the plan and make new suggestions" };
+
+	// Lo pone StudioCommand: guarda en el RVT y devuelve null, o el motivo si no se pudo
+	public Func<string> SaveToProject { get; set; }
+
 	private readonly DispatcherTimer _replan;
 
 	private readonly HashSet<int> _skipped = new HashSet<int>();
@@ -231,7 +238,7 @@ public class StudioWindow : Window
 		footerText.Children.Add(_summary);
 		footerText.Children.Add(_status);
 		Button cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16.0, 8.0, 16.0, 8.0) };
-		Border footer = Theme.Footer(footerText, _suggestButton, cancel, _placeButton);
+		Border footer = Theme.Footer(footerText, _startOverButton, _suggestButton, _saveButton, cancel, _placeButton);
 		DockPanel.SetDock(footer, Dock.Bottom);
 		root.Children.Add(footer);
 		Border right = BuildInspector();
@@ -270,6 +277,8 @@ public class StudioWindow : Window
 		_plan.AddClicked += (face) => Run(() => _host.AddPiece(face.Key));
 		_plan.FaceClicked += (face) => Run(() => (_tool == WallTool.Accent) ? _host.ToggleAccent(face.Key) : ((_tool == WallTool.Logo) ? _host.ToggleLogo(face.Key) : _host.ChangeFace(face.Key)));
 		_suggestButton.Click += (s, e) => Run(() => _host.Suggest());
+		_saveButton.Click += (s, e) => SaveNow();
+		_startOverButton.Click += (s, e) => StartOver();
 		_collectionBox.SelectionChanged += (s, e) =>
 		{
 			if (_collectionBox.SelectedIndex > 0)
@@ -391,6 +400,7 @@ public class StudioWindow : Window
 		legend.Children.Add(Swatch(Theme.Dark, dashed: false, "TV wall"));
 		legend.Children.Add(Swatch(Theme.Accent, dashed: true, "Free wall, click to use"));
 		legend.Children.Add(Swatch(PlanView.AccentWallBrush, dashed: false, "Accent wall"));
+		legend.Children.Add(Swatch(PlanView.ExistingFill, dashed: false, "Already in the model"));
 		legend.Children.Add(Swatch(Theme.Danger, dashed: false, "Door"));
 		legend.Children.Add(new TextBlock
 		{
@@ -492,17 +502,17 @@ public class StudioWindow : Window
 		amount.Children.Add(more);
 		stack.Children.Add(Field("Amount of artwork (redoes the suggestions)", amount));
 		ShowClient();
+		stack.Children.Add(TeamBadge("Team rules · locked. Height, clearance and spacing are the same in every project."));
 		stack.Children.Add(Field("Height", Pair(_alignBox, _heightBox)));
 		stack.Children.Add(Field("Clear of doors and corners", _clearBox));
 		stack.Children.Add(Field("Pieces per wall, max", Pair(_maxBox, null)));
 		stack.Children.Add(Field("Gap between pieces", _gapBox));
-		stack.Children.Add(SmallNote("Height, clearance and spacing are team rules, the same in every project."));
 		stack.Children.Add(Section("TV"));
 		stack.Children.Add(TypeBox(_tvList));
+		stack.Children.Add(TeamBadge("Team rules · locked. TV height and sizing."));
 		stack.Children.Add(Field("Bottom edge height", _tvBottomBox));
 		_autoSize.Margin = new Thickness(0.0, 10.0, 0.0, 0.0);
 		stack.Children.Add(_autoSize);
-		stack.Children.Add(SmallNote("TV height and sizing are team rules."));
 		// Logo: el muro de la entrada (con JSON), más los que se marquen; la imagen se puede elegir después
 		stack.Children.Add(SectionTitle("Logo"));
 		if (_host.HasLogoWall)
@@ -545,6 +555,20 @@ public class StudioWindow : Window
 	private static TextBlock SectionTitle(string title)
 	{
 		return new TextBlock { Text = title, FontSize = 14.0, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0.0, 26.0, 0.0, 8.0) };
+	}
+
+	// Etiqueta bien visible sobre los campos que fija el equipo
+	private static Border TeamBadge(string text)
+	{
+		return new Border
+		{
+			Background = Theme.AccentSoft,
+			CornerRadius = new CornerRadius(6.0),
+			Padding = new Thickness(10.0, 6.0, 10.0, 6.0),
+			Margin = new Thickness(0.0, 14.0, 0.0, 6.0),
+			ToolTip = TeamRuleTip,
+			Child = new TextBlock { Text = text, FontSize = 12.0, FontWeight = FontWeights.SemiBold, Foreground = Theme.AccentStrong, TextWrapping = TextWrapping.Wrap }
+		};
 	}
 
 	private static TextBlock SmallNote(string text)
@@ -708,9 +732,19 @@ public class StudioWindow : Window
 				req.Uses[room.Id] = RoomUse.Tv;
 			}
 		}
-		if (Run(() => _host.Plan(req)) && (_host.ArtTypes.Any((TypeItem t) => t.IsChecked) || SelectedClient != null))
+		// Un plan guardado en el proyecto se vuelve a abrir tal cual; si no hay, se sugiere como siempre
+		PlanSnapshot savedPlan = _settings.Plan;
+		bool restore = savedPlan != null && (savedPlan.Source ?? "") == (_settings.DesignJson ?? "");
+		if (Run(() => _host.Plan(req)))
 		{
-			Run(() => _host.Suggest());
+			if (restore)
+			{
+				Run(() => _host.Restore(savedPlan));
+			}
+			else if (_host.ArtTypes.Any((TypeItem t) => t.IsChecked) || SelectedClient != null)
+			{
+				Run(() => _host.Suggest());
+			}
 		}
 		string notes = string.Join(" ", new[] { _host.LayoutNote, _host.StartNote }.Where((string n) => n != null));
 		if (notes.Length > 0)
@@ -780,8 +814,8 @@ public class StudioWindow : Window
 		}
 		HashSet<int> keys = new HashSet<int>(state.Markers.Select((PlanMarker m) => m.Key));
 		_skipped.RemoveWhere((int k) => !keys.Contains(k));
-		state.Markers.ForEach((PlanMarker m) => m.Skipped = _skipped.Contains(m.Key));
-		_placeButton.IsEnabled = state.Markers.Any((PlanMarker m) => !m.Skipped);
+		state.Markers.Where((PlanMarker m) => !m.Existing).ToList().ForEach((PlanMarker m) => m.Skipped = _skipped.Contains(m.Key));
+		_placeButton.IsEnabled = CanPlace(state);
 		RefreshSelection();
 		ShowPlan();
 		UpdateSummary(state.Message);
@@ -809,6 +843,12 @@ public class StudioWindow : Window
 	// A = Artwork, T = TV, N = Nothing para los rooms seleccionados; Esc deselecciona; F encuadra el plano
 	private void OnKey(object sender, KeyEventArgs e)
 	{
+		if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+		{
+			SaveNow();
+			e.Handled = true;
+			return;
+		}
 		if (Keyboard.FocusedElement is TextBox || Keyboard.FocusedElement is ComboBox || Keyboard.FocusedElement is ComboBoxItem)
 		{
 			return;
@@ -1155,10 +1195,11 @@ public class StudioWindow : Window
 
 	private void UpdateSummary(string message)
 	{
-		List<PlanMarker> live = _state.Markers.Where((PlanMarker m) => !m.Skipped).ToList();
+		List<PlanMarker> live = _state.Markers.Where((PlanMarker m) => !m.Skipped && !m.Existing).ToList();
 		int tvs = live.Count((PlanMarker m) => m.Use == RoomUse.Tv);
 		int arts = live.Count((PlanMarker m) => m.Use == RoomUse.Artwork);
-		_summary.Text = (tvs + arts == 0) ? "Nothing planned yet" : $"{Count(tvs, "TV")} and {Count(arts, "artwork")} planned";
+		int deletes = _state.Markers.Count((PlanMarker m) => m.Existing && m.Skipped);
+		_summary.Text = ((tvs + arts == 0) ? "Nothing new planned" : $"{Count(tvs, "TV")} and {Count(arts, "artwork")} planned") + ((deletes > 0) ? $", {Count(deletes, "existing piece")} to delete" : "");
 		_status.Foreground = Theme.Muted;
 		int problems = _state.Problems.Count + _state.Faces.Count((PlanFace f) => f.On && f.Problem != null);
 		if (message != null)
@@ -1246,6 +1287,11 @@ public class StudioWindow : Window
 
 	private void OnMarker(PlanMarker m)
 	{
+		if (m.Existing)
+		{
+			Run(() => _host.ToggleExisting(m.Key));
+			return;
+		}
 		if (m.Use == RoomUse.Tv && !m.Skipped)
 		{
 			Run(() => _host.MoveTv(m.RoomId));
@@ -1261,9 +1307,48 @@ public class StudioWindow : Window
 			_skipped.Add(m.Key);
 		}
 		m.Skipped = _skipped.Contains(m.Key);
-		_placeButton.IsEnabled = _state.Markers.Any((PlanMarker x) => !x.Skipped);
+		_placeButton.IsEnabled = CanPlace(_state);
 		ShowPlan();
 		UpdateSummary(null);
+	}
+
+	// Hay algo para hacer: piezas nuevas, o piezas existentes marcadas para borrar
+	private static bool CanPlace(PreviewResult state)
+	{
+		return state.Markers.Any((PlanMarker m) => m.Existing ? m.Skipped : !m.Skipped);
+	}
+
+	private void SaveNow()
+	{
+		if (_state == null)
+		{
+			return;
+		}
+		SaveSettings();
+		string error = (SaveToProject == null) ? "saving isn't available here" : SaveToProject();
+		if (error == null)
+		{
+			_status.Foreground = Theme.Muted;
+			_status.Text = $"Saved to this project at {DateTime.Now:HH:mm}. Save the Revit file too (Ctrl+S in Revit) so it's kept.";
+		}
+		else
+		{
+			Problem("Couldn't save to the project: " + error);
+		}
+	}
+
+	private void StartOver()
+	{
+		if (_state == null)
+		{
+			return;
+		}
+		if (MessageBox.Show(this, "Clear the plan and make new suggestions?\n\nWalls you picked, pieces you moved or added, accent walls and logo walls are cleared. Room choices (TV, Artwork, Nothing) stay.", "Room Studio", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+		{
+			return;
+		}
+		_skipped.Clear();
+		Run(() => _host.StartOver());
 	}
 
 	private void Accept()
@@ -1309,5 +1394,12 @@ public class StudioWindow : Window
 		_settings.RoomCollections = AllRooms.Where((PlanRoom r) => r.Collection != null).ToDictionary((PlanRoom r) => r.Id, (PlanRoom r) => r.Collection);
 		_settings.Client = SelectedClient?.Name;
 		_settings.RoomZones = AllRooms.Where((PlanRoom r) => r.Zone.HasValue).ToDictionary((PlanRoom r) => r.Id, (PlanRoom r) => r.Zone.Value);
+		// El plan solo se guarda si llegó a armarse (si la planificación falló, queda el anterior)
+		if (_state != null)
+		{
+			PlanSnapshot snap = _host.Snapshot();
+			snap.Source = _settings.DesignJson ?? "";
+			_settings.Plan = snap;
+		}
 	}
 }

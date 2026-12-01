@@ -36,6 +36,11 @@ public class PlanView : FrameworkElement
 
 	private static readonly Pen SkippedPen = Freeze(new Pen(Theme.Muted, 1.5) { DashStyle = new DashStyle(new double[] { 2, 2 }, 0) });
 
+	// Pieza que ya estaba en el modelo y se va a borrar al colocar
+	private static readonly Pen DeletePen = Freeze(new Pen(Theme.Danger, 1.5) { DashStyle = new DashStyle(new double[] { 2, 2 }, 0) });
+
+	public static readonly Brush ExistingFill = Freeze(new SolidColorBrush(Color.FromRgb(150, 156, 166)));
+
 	private static readonly Typeface Regular = new Typeface(Theme.Font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
 	private static readonly Typeface Medium = new Typeface(Theme.Font, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
@@ -369,6 +374,10 @@ public class PlanView : FrameworkElement
 
 	private static string MarkerHint(PlanMarker m)
 	{
+		if (m.Existing)
+		{
+			return m.Skipped ? "Will be deleted when you place. Click to keep it." : "Already in the model. Click to delete it when you place.";
+		}
 		if (m.Skipped)
 		{
 			return "Left out. Click to put it back.";
@@ -467,15 +476,15 @@ public class PlanView : FrameworkElement
 		bool hot = m == _hoverMarker;
 		if (m.Skipped)
 		{
-			dc.DrawGeometry(Theme.Panel, SkippedPen, g);
+			dc.DrawGeometry(Theme.Panel, m.Existing ? DeletePen : SkippedPen, g);
 			return;
 		}
-		Brush fill = tv ? Theme.Dark : (hot ? Theme.AccentStrong : Theme.Accent);
+		Brush fill = m.Existing ? ExistingFill : (tv ? Theme.Dark : (hot ? Theme.AccentStrong : Theme.Accent));
 		dc.DrawGeometry(fill, hot ? new Pen(Theme.Panel, 1.0) : null, g);
 		if (tv)
 		{
 			Point mid = c + nn * (depth + 7.0);
-			dc.DrawEllipse(Theme.Dark, null, mid, 2.2, 2.2);
+			dc.DrawEllipse(m.Existing ? ExistingFill : Theme.Dark, null, mid, 2.2, 2.2);
 		}
 	}
 
@@ -621,7 +630,7 @@ public class PlanView : FrameworkElement
 		_last = _down.Value;
 		_panning = e.ChangedButton != MouseButton.Left;
 		PlanMarker grab = (e.ChangedButton == MouseButton.Left) ? MarkerAt(_down.Value) : null;
-		_dragMarker = (grab != null && grab.Use == RoomUse.Artwork && !grab.Skipped) ? grab : null;
+		_dragMarker = (grab != null && grab.Use == RoomUse.Artwork && !grab.Skipped && !grab.Existing) ? grab : null;
 		_dragOrigin = (_dragMarker != null) ? _dragMarker.Center : default(Point);
 		_dragging = false;
 		CaptureMouse();
